@@ -29,15 +29,18 @@
         ref="mainColumn"
         class="safe-area-frame flex min-w-0 min-h-0 flex-1 flex-col"
       >
-        <MobileTopBar v-if="isMobile" />
+        <MobileTopBar
+          v-if="isMobile"
+          data-chat-mobile-bar
+        />
         <MainContainer />
       </div>
       <!-- Two hosts for the same mobile navigation (see shells/mobile/nav-mode.ts).
            The pager drives mainColumn's position itself, so the chat column
            stays in place in the tree whichever host is active. -->
-      <MobileNavSheet v-if="isMobile && mobileNavMode === 'sheet'" />
+      <MobileNavSheet v-if="isMobile && mobileNavMode === 'sheet' && !iosNativeChrome" />
       <MobileNavPager
-        v-if="isMobile && mobileNavMode === 'pager'"
+        v-if="isMobile && (mobileNavMode === 'pager' || iosNativeChrome)"
         :main-page="mainColumn"
       />
       <!-- The one usage-example gallery; the sidebar entry and the welcome
@@ -65,6 +68,7 @@ import SideBar from '@/components/sidebar/index.vue'
 import MainContainer from '@/components/main-container/index.vue'
 import MobileTopBar from '@/shells/mobile/top-bar.vue'
 import MobileNavSheet from '@/shells/mobile/nav-sheet.vue'
+import { hasIosNativeChrome } from '@/shells/mobile/ios-native-chrome'
 import { mobileNavMode } from '@/shells/mobile/nav-mode'
 import { ONBOARDING_KEYS } from '@/pages/onboarding/constants'
 import { safeSessionGet, safeSessionRemove } from '@/utils/safe-storage'
@@ -89,6 +93,7 @@ const { t } = useI18n()
 // Loaded only when the pager form is chosen; production stays on the sheet.
 const MobileNavPager = defineAsyncComponent(() => import('@/shells/mobile/nav-pager.vue'))
 const mainColumn = ref<HTMLElement | null>(null)
+const iosNativeChrome = hasIosNativeChrome()
 
 // Base layer of the page's drop model: EVERYWHERE defaults to the focused chat
 // pane's composer. It answers only where no region zone claimed the drag —

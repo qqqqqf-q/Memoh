@@ -73,6 +73,80 @@
              stays where and how it was. Unfocused it has no edge at all, so it
              renders like the bubble; focus draws the edge meant for a
              brand-tinted surface. Its actions replace the copy/edit row below. -->
+        <DefineUserBubbleInner>
+          <div
+            v-if="isSkillActivationMessage"
+            class="flex min-w-0 items-start gap-2"
+          >
+            <Sparkles
+              aria-hidden="true"
+              class="mt-0.5 size-3.5 shrink-0"
+            />
+            <div class="min-w-0 space-y-0.5">
+              <p class="text-caption font-medium leading-snug">
+                {{ skillActivationTitle }}
+              </p>
+              <p
+                v-if="skillActivationNames"
+                class="text-body leading-snug break-words"
+              >
+                {{ skillActivationNames }}
+              </p>
+            </div>
+          </div>
+          <div
+            v-if="message.forward"
+            class="text-[11px] font-medium leading-snug text-muted-foreground"
+            :class="isSkillActivationMessage ? 'mt-2 mb-1' : 'mb-1'"
+          >
+            {{ t('chat.forwardedFrom', { sender: forwardSenderLabel }) }}
+          </div>
+          <button
+            v-if="message.reply"
+            type="button"
+            class="relative mb-1 min-w-0 overflow-hidden rounded-sm py-1 pl-3 pr-2 leading-snug break-normal"
+            :class="[
+              'bg-background/55 dark:bg-background/20',
+              canJumpReply ? 'block w-full text-left cursor-pointer hover:bg-background/70 dark:hover:bg-background/30 focus:outline-none focus:ring-1 focus:ring-primary/40' : 'block w-full text-left cursor-default',
+            ]"
+            :disabled="!canJumpReply"
+            @click.stop="handleReplyClick"
+          >
+            <span
+              class="absolute inset-y-0 left-0 w-[3px]"
+              :class="bubbleSelf ? 'bg-border' : 'bg-primary/70'"
+            />
+            <div class="flex min-w-0 items-start gap-2">
+              <div class="min-w-0 flex-1">
+                <div
+                  class="truncate text-[11px] font-semibold"
+                  :class="bubbleSelf ? 'text-foreground' : 'text-primary'"
+                >
+                  {{ replySenderLabel }}
+                </div>
+                <div
+                  v-if="replyPreviewLabel"
+                  class="mt-0.5 line-clamp-2 text-[11px] whitespace-pre-wrap break-words text-muted-foreground"
+                >
+                  {{ replyPreviewLabel }}
+                </div>
+              </div>
+              <img
+                v-if="replyThumbnailSrc"
+                :src="replyThumbnailSrc"
+                :alt="replyPreviewLabel || replySenderLabel"
+                class="size-9 shrink-0 rounded-sm object-cover"
+                loading="lazy"
+              >
+            </div>
+          </button>
+          <CollapsibleUserText
+            v-if="userBubbleText"
+            :class="isSkillActivationMessage ? 'mt-2' : ''"
+            :text="userBubbleText"
+          />
+        </DefineUserBubbleInner>
+
         <Textarea
           v-if="isEditingUserMessage"
           ref="editTextarea"
@@ -80,13 +154,28 @@
           :lang="contentLang(editDraft)"
           rest="bare"
           surface="brand-tint"
-          class="chat-user-text chat-user-bubble-edit w-auto max-w-full min-h-0 max-h-80 px-4 py-3"
+          class="chat-user-text chat-user-bubble-edit w-auto max-w-full min-h-0 max-h-80 max-md:max-h-48 px-4 py-3"
           :class="userBubbleRadiusClass"
           :aria-label="t('chat.actions.edit')"
           @keydown.enter.meta.exact="onEditSubmitKey"
           @keydown.enter.ctrl.exact="onEditSubmitKey"
           @keydown.escape.stop="onEditCancelKey"
         />
+        <!-- On iOS Native Chrome, WebKit's first-party WKUIDelegate context menu
+             lifts this real DOM bubble in place with zero duplicate overlay. -->
+        <a
+          v-else-if="iosNativeBubbleMenu && hasUserBubble"
+          ref="userBubble"
+          :href="iosBubbleMenuHref"
+          data-ios-bubble-menu=""
+          data-press-none=""
+          :lang="contentLang(userBubbleText || skillActivationNames || skillActivationTitle)"
+          class="chat-user-bubble w-fit max-w-full bg-chat-user-bubble px-4 py-3 text-chat-user-bubble-fg whitespace-pre-wrap break-words"
+          :class="userBubbleRadiusClass"
+          @click.prevent
+        >
+          <ReuseUserBubbleInner />
+        </a>
         <!-- Touch has no hover, so the copy/edit row under the bubble never
              shows there; a long press on the bubble opens the same actions as
              a menu anchored under the bubble's end edge, like a native chat
@@ -98,7 +187,7 @@
              OS starts a selection on the hold and cancels the press — which
              is why Copy is in the menu. -->
         <DropdownMenu
-          v-else-if="isSkillActivationMessage || userBubbleText || message.forward || message.reply"
+          v-else-if="hasUserBubble"
           v-model:open="bubbleMenuOpen"
         >
           <DropdownMenuTrigger
@@ -112,77 +201,7 @@
               :class="[userBubbleRadiusClass, isTouchPointer ? 'select-none [-webkit-touch-callout:none]' : '']"
               v-on="isTouchPointer ? bubbleLongPress : {}"
             >
-              <div
-                v-if="isSkillActivationMessage"
-                class="flex min-w-0 items-start gap-2"
-              >
-                <Sparkles
-                  aria-hidden="true"
-                  class="mt-0.5 size-3.5 shrink-0"
-                />
-                <div class="min-w-0 space-y-0.5">
-                  <p class="text-caption font-medium leading-snug">
-                    {{ skillActivationTitle }}
-                  </p>
-                  <p
-                    v-if="skillActivationNames"
-                    class="text-body leading-snug break-words"
-                  >
-                    {{ skillActivationNames }}
-                  </p>
-                </div>
-              </div>
-              <div
-                v-if="message.forward"
-                class="text-[11px] font-medium leading-snug text-muted-foreground"
-                :class="isSkillActivationMessage ? 'mt-2 mb-1' : 'mb-1'"
-              >
-                {{ t('chat.forwardedFrom', { sender: forwardSenderLabel }) }}
-              </div>
-              <button
-                v-if="message.reply"
-                type="button"
-                class="relative mb-1 min-w-0 overflow-hidden rounded-sm py-1 pl-3 pr-2 leading-snug break-normal"
-                :class="[
-                  'bg-background/55 dark:bg-background/20',
-                  canJumpReply ? 'block w-full text-left cursor-pointer hover:bg-background/70 dark:hover:bg-background/30 focus:outline-none focus:ring-1 focus:ring-primary/40' : 'block w-full text-left cursor-default',
-                ]"
-                :disabled="!canJumpReply"
-                @click.stop="handleReplyClick"
-              >
-                <span
-                  class="absolute inset-y-0 left-0 w-[3px]"
-                  :class="bubbleSelf ? 'bg-border' : 'bg-primary/70'"
-                />
-                <div class="flex min-w-0 items-start gap-2">
-                  <div class="min-w-0 flex-1">
-                    <div
-                      class="truncate text-[11px] font-semibold"
-                      :class="bubbleSelf ? 'text-foreground' : 'text-primary'"
-                    >
-                      {{ replySenderLabel }}
-                    </div>
-                    <div
-                      v-if="replyPreviewLabel"
-                      class="mt-0.5 line-clamp-2 text-[11px] whitespace-pre-wrap break-words text-muted-foreground"
-                    >
-                      {{ replyPreviewLabel }}
-                    </div>
-                  </div>
-                  <img
-                    v-if="replyThumbnailSrc"
-                    :src="replyThumbnailSrc"
-                    :alt="replyPreviewLabel || replySenderLabel"
-                    class="size-9 shrink-0 rounded-sm object-cover"
-                    loading="lazy"
-                  >
-                </div>
-              </button>
-              <CollapsibleUserText
-                v-if="userBubbleText"
-                :class="isSkillActivationMessage ? 'mt-2' : ''"
-                :text="userBubbleText"
-              />
+              <ReuseUserBubbleInner />
             </div>
           </DropdownMenuTrigger>
           <DropdownMenuContent
@@ -226,6 +245,7 @@
           >
             <div
               v-if="isEditingUserMessage"
+              ref="editActionsEl"
               class="flex h-8 items-center justify-end gap-1.5"
             >
               <!-- Saving reruns the turn, which a bare "Save" does not say. -->
@@ -491,7 +511,7 @@ if (typeof document !== 'undefined') {
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, toRef, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef, useTemplateRef, watch } from 'vue'
 import { Copy, Pencil, Sparkles, Target } from 'lucide-vue-next'
 import { formatRelativeTime, formatDateTime, formatCalendarTime } from '@/utils/date-time'
 import { Avatar, AvatarImage, AvatarFallback, Button, CalloutBanner, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, InfoHint, Textarea, toast, useClipboard } from '@felinic/ui'
@@ -525,9 +545,10 @@ import { runtimeGoalObjective } from '@/utils/runtime-slash-commands'
 import { withLiteralSingleDollars } from '@/utils/markdown-dollar'
 
 import { resolveUrl } from '../composables/useMediaGallery'
-import { useElementVisibility, useMediaQuery } from '@vueuse/core'
+import { createReusableTemplate, useElementVisibility, useMediaQuery } from '@vueuse/core'
 import { useLongPress } from '../composables/useLongPress'
 import { injectUserEditDraft } from '../composables/useUserEditDraft'
+import { copyIosPasteboard, hasIosNativeChrome, onIosBubbleMenuAction, setIosInlineEditing } from '@/shells/mobile/ios-chat-extensions'
 
 
 enableKatex()
@@ -612,6 +633,7 @@ const isSelf = computed(() =>
 
 const { t, te, locale } = useI18n()
 const editTextarea = ref<InstanceType<typeof Textarea> | null>(null)
+const editActionsEl = useTemplateRef<HTMLElement>('editActionsEl')
 const isEditingUserMessage = ref(false)
 const editDraft = ref('')
 
@@ -776,6 +798,51 @@ function handleEdit() {
   openEditor(cleanCurrentUserText.value)
 }
 
+function ensureEditActionsVisible() {
+  if (!isEditingUserMessage.value) return
+  const actionsEl = editActionsEl.value
+  const scroller = messageEl.value?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')
+  if (!actionsEl || !scroller) return
+
+  const vv = typeof window !== 'undefined' ? window.visualViewport : null
+  const visibleBottom = vv ? (vv.offsetTop + vv.height) : window.innerHeight
+  const navBottom = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ios-nav-bottom')) || 0
+
+  const actionsRect = actionsEl.getBoundingClientRect()
+  const bottomClearance = 16
+  if (actionsRect.bottom > visibleBottom - bottomClearance) {
+    scroller.scrollTop += actionsRect.bottom - (visibleBottom - bottomClearance)
+    return
+  }
+
+  const editorEl = editTextarea.value?.$el instanceof HTMLElement ? editTextarea.value.$el : null
+  if (editorEl) {
+    const editorRect = editorEl.getBoundingClientRect()
+    const topClearance = navBottom + 12
+    if (editorRect.top < topClearance) {
+      scroller.scrollTop -= topClearance - editorRect.top
+    }
+  }
+}
+
+watch(isEditingUserMessage, (editing, _, onCleanup) => {
+  if (!editing || typeof window === 'undefined') return
+  const vv = window.visualViewport
+  const onViewportChange = () => {
+    ensureEditActionsVisible()
+  }
+  vv?.addEventListener('resize', onViewportChange, { passive: true })
+  vv?.addEventListener('scroll', onViewportChange, { passive: true })
+  const t1 = window.setTimeout(ensureEditActionsVisible, 120)
+  const t2 = window.setTimeout(ensureEditActionsVisible, 320)
+  onCleanup(() => {
+    vv?.removeEventListener('resize', onViewportChange)
+    vv?.removeEventListener('scroll', onViewportChange)
+    window.clearTimeout(t1)
+    window.clearTimeout(t2)
+  })
+})
+
 function openEditor(draft: string) {
   // Edit is picked from the bubble's long-press menu, and the menu unmounts
   // with the bubble before it reports itself closed — so the open flag would
@@ -789,8 +856,11 @@ function openEditor(draft: string) {
       ? el
       : el?.querySelector?.('textarea')
     if (!textarea) return
-    textarea.focus()
+    textarea.focus(iosNativeBubbleMenu ? { preventScroll: true } : undefined)
     textarea.setSelectionRange(textarea.value.length, textarea.value.length)
+    if (iosNativeBubbleMenu) {
+      requestAnimationFrame(ensureEditActionsVisible)
+    }
   })
 }
 
@@ -815,10 +885,46 @@ function onEditCancelKey(event: KeyboardEvent) {
 }
 
 // Long press only exists on touch; see the bubble's DropdownMenu.
+const [DefineUserBubbleInner, ReuseUserBubbleInner] = createReusableTemplate()
+const iosNativeBubbleMenu = hasIosNativeChrome()
+const hasUserBubble = computed(() =>
+  props.message.role === 'user'
+  && Boolean(isSkillActivationMessage.value || userBubbleText.value || props.message.forward || props.message.reply),
+)
+const iosBubbleMenuHref = computed(() => {
+  const params = new URLSearchParams({
+    id: props.message.id,
+    canEdit: canEditUserMessage.value ? '1' : '0',
+    copyLabel: t('chat.actions.copy'),
+    editLabel: t('chat.actions.edit'),
+  })
+  return `memoh-msg://bubble?${params.toString()}`
+})
 const isTouchPointer = useMediaQuery('(hover: none) and (pointer: coarse)')
 const bubbleMenuOpen = ref(false)
-const bubbleLongPress = useLongPress(() => { bubbleMenuOpen.value = true })
+const bubbleLongPress = useLongPress(() => {
+  if (iosNativeBubbleMenu) return
+  bubbleMenuOpen.value = true
+})
 const { copyText } = useClipboard()
+
+if (iosNativeBubbleMenu) {
+  const stopBubbleMenuListener = onIosBubbleMenuAction((event) => {
+    if (props.message.role !== 'user' || event.messageId !== props.message.id) return
+    if (event.action === 'copy') {
+      void copyUserText()
+    }
+    else if (event.action === 'edit') {
+      handleEdit()
+    }
+  })
+  onBeforeUnmount(stopBubbleMenuListener)
+  // The native composer bar yields while a bubble is edited in place, so the
+  // inline Cancel / Save row is the only thing riding above the keyboard.
+  const inlineEditKey = `${props.message.id}:${Math.random().toString(36).slice(2)}`
+  watch(isEditingUserMessage, editing => setIosInlineEditing(inlineEditKey, editing), { immediate: true })
+  onBeforeUnmount(() => setIosInlineEditing(inlineEditKey, false))
+}
 
 // The open editor and its draft are mirrored into the chat pane's slot so they
 // survive a remount (see useUserEditDraft). A fresh instance whose turn holds
@@ -842,6 +948,10 @@ watch([isEditingUserMessage, editDraft], ([editing, draft]) => {
 })
 
 async function copyUserText() {
+  if (iosNativeBubbleMenu) {
+    copyIosPasteboard(userCopyText.value)
+    return
+  }
   if (await copyText(userCopyText.value)) toast.success(t('common.copied'))
   else toast.error(t('common.copyFailed'))
 }

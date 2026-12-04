@@ -68,6 +68,7 @@ const toastHeadings = computed(() => ({
            risk the ladder migration is supposed to remove. --z-overlay (50)
            preserves the original strict 40-over-30 inequality. -->
       <div
+        data-settings-root-layer
         class="fixed inset-0 z-(--z-overlay)"
         :class="isSettingsRoute ? 'visible' : 'pointer-events-none invisible'"
       >

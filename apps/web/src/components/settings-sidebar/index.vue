@@ -107,24 +107,14 @@
 </template>
 
 <script setup lang="ts">
-import { ComputerIcon, ShortcutIcon } from '@memohai/icon/ui'
-import { computed, inject, onBeforeUnmount, ref, type Component } from 'vue'
+import { computed, inject, onBeforeUnmount, ref } from 'vue'
 import { useLocalStorage } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import {
-  Blocks,
-  Box,
-  ChevronLeft,
-  CircleUserRound,
-  Gauge,
-  Info,
-  MousePointer2,
-  UsersRound,
-} from 'lucide-vue-next'
-import AppearanceIcon from './appearance-icon.vue'
+import { ChevronLeft } from 'lucide-vue-next'
 import { NavItem } from '@felinic/ui'
+import { buildSettingsNavGroups, type SettingsNavGroupSpec } from './nav-groups'
 import { useBackToChatRoute } from '@/composables/useBackToChat'
 import { useUserStore } from '@/store/user'
 import {
@@ -249,48 +239,11 @@ function isItemVisuallyActive(name: string): boolean {
   return isItemActive(name)
 }
 
-type NavItem = { title: string; name: string; icon: Component; flipX?: boolean; adminOnly?: boolean }
-type NavGroup = { key: string; label?: string; items: NavItem[] }
-
-function filterItems(items: NavItem[]): NavItem[] {
-  return items.filter((item) => {
-    if (item.adminOnly && userInfo.value.role !== 'admin') return false
-    return props.excludeItems.length === 0 || !props.excludeItems.includes(item.name)
-  })
-}
-
 // Bots lead, followed by what they run on (providers, computers) and app
 // discovery, all without a group label: two resource items are too few to
 // earn a heading of their own. Team administration and personal settings
 // follow; empty groups are hidden after filtering.
-const navGroups = computed<NavGroup[]>(() => [
-  {
-    key: 'workspace',
-    items: [
-      { title: t('sidebar.bots'), name: 'bots', icon: MousePointer2, flipX: true },
-      { title: t('sidebar.providers'), name: 'providers', icon: Box },
-      { title: t('sidebar.runtimes'), name: 'runtimes', icon: ComputerIcon },
-      { title: t('sidebar.supermarket'), name: 'supermarket', icon: Blocks },
-    ],
-  },
-  {
-    key: 'team',
-    label: t('sidebar.group.team'),
-    items: [
-      { title: t('sidebar.people'), name: 'people', icon: UsersRound, adminOnly: true },
-      { title: t('sidebar.usage'), name: 'usage', icon: Gauge },
-    ],
-  },
-  {
-    key: 'personal',
-    label: t('sidebar.group.personal'),
-    items: [
-      { title: t('sidebar.profile'), name: 'profile', icon: CircleUserRound },
-      { title: t('sidebar.appearance'), name: 'appearance', icon: AppearanceIcon },
-      { title: t('sidebar.keyboard'), name: 'keyboard', icon: ShortcutIcon },
-      { title: t('sidebar.about'), name: 'about', icon: Info },
-    ],
-  },
-].map(group => ({ ...group, items: filterItems(group.items) }))
-  .filter(group => group.items.length > 0))
+const navGroups = computed<SettingsNavGroupSpec[]>(() =>
+  buildSettingsNavGroups(t, userInfo.value.role, props.excludeItems),
+)
 </script>

@@ -205,7 +205,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch, type Component } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch, type Component } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -237,6 +237,7 @@ import SessionDialogs from '@/components/sidebar/session-dialogs.vue'
 import SessionSearchDialog from '@/components/sidebar/session-search-dialog.vue'
 import MobileBotPills from './bot-pills.vue'
 import { useNativeBack } from './native-bridge'
+import { hasIosNativeChrome, iosHomeSubLabel, iosHomeSubview, onIosHomeAction } from './ios-native-chrome'
 import MobileBar from '@/components/mobile-bar/index.vue'
 import MobileBarIconButton from '@/components/mobile-bar/icon-button.vue'
 
@@ -271,6 +272,7 @@ const currentBot = computed(() => pillBots.value.find(bot => bot.id === currentB
 // changes are let through.
 let switchingBot = false
 function dismiss() {
+  if (hasIosNativeChrome()) return
   if (!switchingBot) workspaceTabs.closeMobileNav()
 }
 watch(() => selectionStore.sessionId, dismiss)
@@ -356,6 +358,10 @@ const tools = computed<{ view: Exclude<Subview, 'home'> | 'bot-settings', label:
 
 const subview = ref<Subview>('home')
 const subviewLabel = computed(() => tools.value.find(tool => tool.view === subview.value)?.label ?? '')
+watch([subview, subviewLabel], ([v, label]) => {
+  iosHomeSubview.value = v
+  iosHomeSubLabel.value = label
+}, { immediate: true })
 
 // The hosted panels read the shared sidebar view to know they are visible.
 function openSubview(view: Exclude<Subview, 'home'>) {
@@ -368,6 +374,19 @@ function closeSubview() {
   subview.value = 'home'
 }
 
+const stopIosHomeAction = onIosHomeAction((action) => {
+  if (action.type === 'search') {
+    searchOpen.value = true
+  }
+  else if (action.type === 'open-subview') {
+    openSubview(action.view)
+  }
+  else if (action.type === 'close-subview') {
+    closeSubview()
+  }
+})
+onBeforeUnmount(stopIosHomeAction)
+
 watch(currentBotId, () => {
   if (subview.value !== 'home') closeSubview()
 })
@@ -377,9 +396,12 @@ watch(currentBotId, () => {
 // is answered here (see native-bridge.ts): it first leaves a files/schedules
 // page, then returns from this page to the chat.
 useNativeBack(() => {
+  if (subview.value !== 'home') {
+    closeSubview()
+    return true
+  }
   if (!mobileNavOpen.value) return false
-  if (subview.value !== 'home') closeSubview()
-  else workspaceTabs.closeMobileNav()
+  workspaceTabs.closeMobileNav()
   return true
 })
 </script>

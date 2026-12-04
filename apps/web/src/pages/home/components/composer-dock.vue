@@ -162,5 +162,5 @@ const maskHeight = computed(() => {
 // command list when its panel section is showing.
 const commandBridge = computed(() => panelEl.value?.commandBridge ?? null)
 
-defineExpose({ maskHeight, commandBridge })
+defineExpose({ maskHeight, commandBridge, composerVisible })
 </script>

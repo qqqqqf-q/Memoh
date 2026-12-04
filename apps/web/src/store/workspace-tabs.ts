@@ -3,6 +3,7 @@ import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { useLocalStorage } from '@vueuse/core'
 import { useTabScopedStorage } from '@/utils/tab-scoped-storage'
 import { useIsMobile } from '@/composables/useIsMobile'
+import { hasIosNativeChrome } from '@/shells/mobile/ios-chat-extensions'
 import { focusIsInTextInput } from '@/lib/keyboard-context'
 import type { DockviewApi, DockviewGroupPanel, SerializedDockview } from 'dockview-vue'
 import { useChatStore } from '@/store/chat-list'
@@ -638,15 +639,20 @@ export const useWorkspaceTabsStore = defineStore('workspace-tabs', () => {
   // session opened from the sidebar, a menu or search — leaves the caret in its
   // composer. Requested a tick later, once the activation and selection changes
   // it rides on (which drop pending requests) have settled. It never takes
-  // focus from another input, never switches away from a non-chat tab, and
-  // never runs on phones, where focusing would raise a keyboard the user did
-  // not ask for.
+  // focus from another input and never switches away from a non-chat tab.
+  //
+  // Phones: only a fresh chat — no session yet, the page the app opens on —
+  // takes the caret, so the keyboard is up and the user can type at once.
+  // Entering an existing conversation never does: there the user came to read,
+  // and focusing would raise a keyboard they did not ask for.
+  // TRIAL (mobile prototype): until now a phone never focused on entry at all.
   let entryFocusRun = 0
   function focusChatInputAfterEntry() {
-    if (isMobile.value) return
     const run = ++entryFocusRun
     void nextTick(() => {
-      if (isMobile.value || run !== entryFocusRun) return
+      if (run !== entryFocusRun) return
+      // The iOS shell's composer is native and decides its own focus.
+      if (isMobile.value && (hasIosNativeChrome() || api.value?.activePanel?.params?.sessionId)) return
       // Entered from a menu or dialog: it still holds focus and hands it back
       // to its trigger as it closes, which would undo an earlier request.
       // Wait until focus has left it.

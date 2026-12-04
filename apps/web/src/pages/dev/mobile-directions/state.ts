@@ -1,22 +1,24 @@
 // Dev-only state for comparing mobile visual directions on the real app.
 //
 // A direction is a preset of a palette (token overrides) and a platform
-// skeleton (scoped geometry rules), both in mobile-directions.css; the press
-// feel is an independent axis (press-feel.ts) so any direction can be tried
-// with any feel. All are carried as attributes on <html> — the same mechanism
-// as data-color-scheme — so no page or component has to know a direction
-// exists.
+// skeleton (scoped geometry rules), both in mobile-directions.css. They are
+// carried as attributes on <html> — the same mechanism as data-color-scheme —
+// so no page or component has to know a direction exists.
 //
-// The navigation form and the sent-bubble motion are further axes: they are
-// not styles, so they drive the app's own switches (mobileNavMode,
-// bubbleSpringEnabled) instead of root attributes.
+// The sent-bubble motion is a further axis: it is not a style, so it drives the
+// app's own switch (bubbleSpringEnabled) instead of a root attribute.
 //
-// Values come from localStorage, and `?direction=` / `?feel=` / `?nav=` /
-// `?bubble=` in the URL override and persist them, so a phone on the LAN can
-// open a specific combination from a link without touching the switcher.
+// Two things used to be axes here and are fixed while the phone form is being
+// settled, so one configuration is under test:
+//   - press feedback is Material Web's ripple (press-feel.ts);
+//   - the main navigation is the two-page pager (mobileNavMode).
+//
+// Values come from localStorage, and `?direction=` / `?bubble=` in the URL
+// override and persist them, so a phone on the LAN can open a specific
+// combination from a link without touching the switcher.
 import { ref, watch, type Ref } from 'vue'
 import { bubbleSpringEnabled } from '@/pages/home/bubble-motion'
-import { mobileNavMode, type MobileNavMode } from '@/shells/mobile/nav-mode'
+import { mobileNavMode } from '@/shells/mobile/nav-mode'
 
 export const mobileDirections = [
   { value: 'baseline', label: 'Current' },
@@ -36,29 +38,55 @@ const DIRECTION_PRESETS: Record<Exclude<MobileDirection, 'baseline'>, { palette:
   'material': { palette: 'material', platform: 'material' },
 }
 
-export const pressFeels = [
-  { value: 'baseline', label: 'Current' },
-  { value: 'ripple', label: 'Ripple' },
-  { value: 'ios', label: 'iOS' },
-] as const
-
-export const navForms = [
-  { value: 'sheet', label: 'Sheet' },
-  { value: 'pager', label: 'Two pages' },
-] as const satisfies readonly { value: MobileNavMode, label: string }[]
-
 export const bubbleMotions = [
   { value: 'baseline', label: 'Current' },
   { value: 'spring', label: 'Spring' },
 ] as const
 
+// Phone spec tuner: each entry overrides one --phone-* token of @felinic/ui on
+// <html>, so a value can be judged on the device before it is written into the
+// library. A value that has been decided becomes the library default and leaves
+// this list. The choice named by `fallback` is the library's default.
+export const phoneSpecAxes = [
+  {
+    key: 'menu-shadow',
+    label: 'Menu shadow',
+    token: '--phone-menu-shadow',
+    fallback: 'medium',
+    choices: [
+      { value: 'dropdown', label: 'Light', css: 'var(--shadow-dropdown)' },
+      { value: 'medium', label: 'Medium', css: '' },
+      { value: 'modal', label: 'Heavy', css: 'var(--shadow-modal)' },
+    ],
+  },
+] as const
+
+export type PhoneSpecKey = typeof phoneSpecAxes[number]['key']
+
+// Not 'memoh:phone-spec': that entry holds choices for tokens that have since
+// been decided, under keys this list no longer has.
+const PHONE_SPEC_KEY = 'memoh:phone-spec-2'
+
+function readPhoneSpec(): Record<PhoneSpecKey, string> {
+  let stored: Partial<Record<PhoneSpecKey, string>> = {}
+  try {
+    stored = JSON.parse(localStorage.getItem(PHONE_SPEC_KEY) ?? '{}') ?? {}
+  }
+  catch {
+    // A corrupt entry falls back to the library defaults.
+  }
+  return Object.fromEntries(phoneSpecAxes.map((axis) => {
+    const value = stored[axis.key]
+    return [axis.key, axis.choices.some(choice => choice.value === value) ? value : axis.fallback]
+  })) as Record<PhoneSpecKey, string>
+}
+
+export const phoneSpec = ref(readPhoneSpec())
+
 export type MobileDirection = typeof mobileDirections[number]['value']
-export type PressFeel = typeof pressFeels[number]['value']
 export type BubbleMotion = typeof bubbleMotions[number]['value']
 
 const DIRECTION_KEY = 'memoh:mobile-direction'
-const FEEL_KEY = 'memoh:mobile-feel'
-const NAV_KEY = 'memoh:mobile-nav'
 const BUBBLE_KEY = 'memoh:mobile-bubble'
 
 function isAllowed<T extends string>(value: string | null, allowed: readonly { value: T }[]): value is T {
@@ -71,8 +99,6 @@ function readStored<T extends string>(key: string, allowed: readonly { value: T 
 }
 
 export const direction = ref<MobileDirection>(readStored(DIRECTION_KEY, mobileDirections, 'baseline'))
-export const feel = ref<PressFeel>(readStored(FEEL_KEY, pressFeels, 'baseline'))
-export const navForm = ref<MobileNavMode>(readStored(NAV_KEY, navForms, 'sheet'))
 export const bubbleMotion = ref<BubbleMotion>(readStored(BUBBLE_KEY, bubbleMotions, 'baseline'))
 
 // `search` is the query string the page was opened with (see main.ts).
@@ -83,8 +109,6 @@ export function syncChoices(search: string) {
     if (isAllowed(value, allowed)) target.value = value
   }
   fromUrl('direction', mobileDirections, direction)
-  fromUrl('feel', pressFeels, feel)
-  fromUrl('nav', navForms, navForm)
   fromUrl('bubble', bubbleMotions, bubbleMotion)
 
   const root = document.documentElement
@@ -98,15 +122,16 @@ export function syncChoices(search: string) {
     root.dataset.mobilePalette = DIRECTION_PRESETS[value].palette
     root.dataset.mobilePlatform = DIRECTION_PRESETS[value].platform
   }, { immediate: true })
-  watch(feel, (value) => {
-    localStorage.setItem(FEEL_KEY, value)
-    if (value === 'baseline') delete root.dataset.mobileFeel
-    else root.dataset.mobileFeel = value
-  }, { immediate: true })
-  watch(navForm, (value) => {
-    localStorage.setItem(NAV_KEY, value)
-    mobileNavMode.value = value
-  }, { immediate: true })
+  watch(phoneSpec, (spec) => {
+    localStorage.setItem(PHONE_SPEC_KEY, JSON.stringify(spec))
+    for (const axis of phoneSpecAxes) {
+      const choice = axis.choices.find(option => option.value === spec[axis.key])
+      // The library default stays the library's: only a deviation is written.
+      if (!choice || choice.value === axis.fallback) root.style.removeProperty(axis.token)
+      else root.style.setProperty(axis.token, choice.css)
+    }
+  }, { immediate: true, deep: true })
+  mobileNavMode.value = 'pager'
   watch(bubbleMotion, (value) => {
     localStorage.setItem(BUBBLE_KEY, value)
     bubbleSpringEnabled.value = value === 'spring'

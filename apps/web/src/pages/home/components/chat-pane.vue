@@ -15,9 +15,13 @@
 
     <template v-else>
       <section class="flex-1 relative w-full px-3 sm:px-5 lg:px-8">
-        <section class="absolute inset-0">
+        <section
+          class="absolute inset-0"
+          @pointerdown="handleIosMessagesPointerDown"
+        >
           <ScrollArea
             ref="scrollContainer"
+            data-chat-scroll-area
             class="h-full"
           >
             <!-- Same horizontal rhythm as the composer below (px-4 sm:px-6
@@ -240,6 +244,8 @@
            column edge-for-edge at every width. -->
       <div
         v-if="!composerReadOnly"
+        data-chat-composer-layer=""
+        :data-ios-native-composer="iosNativeComposer ? '' : undefined"
         class="pointer-events-none absolute z-(--z-panel)"
         :class="[
           isWelcome
@@ -256,7 +262,7 @@
              below the box. No fade: the top edge meets the box where it is already
              full width, so the seam is hidden behind the box itself. -->
         <div
-          v-if="!isWelcome"
+          v-if="!isWelcome && !iosNativeComposer"
           aria-hidden="true"
           class="absolute inset-x-0 bottom-0 bg-surface-editor"
           :style="{ height: dockMaskHeight }"
@@ -315,11 +321,16 @@
                right of the message column (the scroll rail eats the right edge),
                so the whole dock unit shifts left a touch to sit where it looks
                centered. Desktop only — mobile has no scroll rail, so there the
-               nudge would just push the composer off centre. -->
+               nudge would just push the composer off centre.
+               On a phone the welcome composer keeps its welcome form but sits
+               at the bottom of the column, where the thumb and the keyboard
+               are, with the usage examples above it (order-1 puts it after
+               them; mt-auto takes the free space). -->
           <div
             ref="composerPlacementEl"
+            data-composer-chrome
             class="pointer-events-auto relative mx-auto w-full px-4 sm:px-6 lg:px-10 md:-translate-x-0.5"
-            :class="isWelcome ? 'max-w-[44rem]' : 'max-w-[840px]'"
+            :class="[isWelcome ? 'max-w-[44rem] max-md:order-1 max-md:mt-auto' : 'max-w-[840px]', iosNativeComposer ? 'ios-native-composer-dock' : '']"
           >
             <Transition
               enter-active-class="motion-safe:transition-opacity motion-safe:duration-150 ease-out"
@@ -346,7 +357,7 @@
               leave-to-class="opacity-0"
             >
               <Button
-                v-if="showJumpToBottom"
+                v-if="showJumpToBottom && !iosNativeModelPicker"
                 type="button"
                 size="icon"
                 variant="ghost"
@@ -515,6 +526,7 @@
                 :class="[
                   isWelcome ? 'min-h-28' : 'chat-composer-docked',
                   voiceInputState !== 'idle' ? 'chat-composer-voice' : '',
+                  iosNativeComposer ? 'ios-native-composer-shell' : '',
                 ]"
                 @click="handleComposerClick"
               >
@@ -678,149 +690,174 @@
                      buttons, the model trigger, and the send ring below) grow the
                      tap targets to the 44px touch floor on phones; desktop keeps
                      the compact size. -->
-                <DropdownMenu>
-                  <DropdownMenuTrigger as-child>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      shape="circle"
-                      :disabled="!currentBotId || activeChatReadOnly || composerConfigPending || voiceInputState !== 'idle'"
-                      :class="runtimeModeChanging && !!currentBotId && !activeChatReadOnly && !composerAgentConfigPending && voiceInputState === 'idle' ? 'disabled:opacity-100' : undefined"
-                      :title="$t('chat.composerActions')"
-                      tone="muted"
-                      class="order-1 self-end max-md:size-11"
-                      :aria-label="$t('chat.composerActions')"
-                    >
-                      <AddIcon
-                        class="size-4 max-md:size-5"
-                      />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent
-                    class="w-56"
-                    align="start"
-                    :side="isWelcome ? 'bottom' : 'top'"
-                  >
-                    <DropdownMenuItem
-                      :disabled="!currentBotId || activeChatReadOnly || streaming || loadingMessages"
-                      @select="fileInput?.click()"
-                    >
-                      <UploadIcon />
-                      <span class="min-w-0 flex-1 truncate">{{ $t('chat.attachFiles') }}</span>
-                    </DropdownMenuItem>
-                    <ComposerConnectorsMenu
-                      :bot-id="currentBotId || ''"
-                      :bot-name="currentBot?.name || currentBotId || ''"
-                    />
-                  </DropdownMenuContent>
-                </DropdownMenu>
-
-                <!-- The model selector truncates within the input controls row. -->
-                <div class="order-3 flex min-w-0 flex-1 basis-48 items-center justify-end gap-1 self-end">
-                  <DropdownMenu
-                    v-if="(!activeUsesExternalAgentComposer || activeUsesACPRuntime || activeUsesDirectRuntime) && voiceInputState === 'idle'"
-                    v-model:open="modelPopoverOpen"
-                    :modal="false"
-                  >
+                <!-- iOS: the native Liquid Glass bar owns this whole input row. -->
+                <template v-if="!iosNativeComposer">
+                  <DropdownMenu>
                     <DropdownMenuTrigger as-child>
                       <Button
                         type="button"
                         variant="ghost"
-                        size="sm"
+                        size="icon-sm"
                         shape="circle"
-                        :disabled="!currentBotId || activeChatReadOnly || composerConfigPending"
-                        :class="runtimeModeChanging && !!currentBotId && !activeChatReadOnly && !composerAgentConfigPending ? 'disabled:opacity-100' : undefined"
-                        class="composer-pill-press min-w-0 shrink max-md:h-11"
-                        :style="{ maxWidth: `${modelTriggerMaxWidth}px` }"
-                        :title="modelTriggerLabel"
-                        :aria-label="modelTriggerLabel"
+                        :disabled="!currentBotId || activeChatReadOnly || composerConfigPending || voiceInputState !== 'idle'"
+                        :class="runtimeModeChanging && !!currentBotId && !activeChatReadOnly && !composerAgentConfigPending && voiceInputState === 'idle' ? 'disabled:opacity-100' : undefined"
+                        :title="$t('chat.composerActions')"
+                        tone="muted"
+                        class="order-1 self-end max-md:size-11"
+                        :aria-label="$t('chat.composerActions')"
                       >
-                        <!-- One transformable wrapper for the press squish —
-                             same contract as composer-continue-on's pill. -->
-                        <span class="composer-pill-content inline-flex min-w-0 items-center gap-2">
-                          <span class="min-w-0 truncate text-label text-composer-control-label">{{ modelTriggerLabel }}</span>
-                          <ChevronDown
-                            class="size-3.5 shrink-0 text-muted-foreground"
-                            :stroke-width="1.5"
-                          />
-                        </span>
+                        <AddIcon
+                          class="size-4 max-md:size-5"
+                        />
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent
-                      class="w-72 max-w-[calc(100vw-2rem)]"
-                      position-strategy="absolute"
-                      align="end"
-                      side="top"
-                      :collision-padding="8"
+                      class="w-56"
+                      align="start"
+                      :side="isWelcome ? 'bottom' : 'top'"
                     >
-                      <ComposerModelMenu
-                        :model-value="composerModelId"
-                        :model-label="selectedModelLabel || $t('chat.modelDefault')"
-                        :default-model-id="composerDefaultModelId"
-                        :reasoning-effort="composerReasoningEffort"
-                        :reasoning-options="composerReasoningOptions"
-                        :models="composerModels"
-                        :providers="composerModelProviders"
-                        :none-label="activeUsesDirectRuntime && composerDefaultModelId && composerDefaultModelId !== 'default' ? composerDefaultModelLabel : undefined"
-                        :show-reasoning="!activeUsesDirectRuntime || !!composerReasoningOptions?.length"
-                        :loading="composerModelsLoading"
-                        :error="modelCatalogMenuError"
-                        :auth-required="directRuntimeAuthRequired"
-                        @update:model-value="onComposerModelValueSelected"
-                        @update:reasoning-effort="onComposerReasoningEffortSelected"
-                        @retry="retryDirectModelCatalog"
-                        @settings="openAgentSettings(false)"
+                      <DropdownMenuItem
+                        :disabled="!currentBotId || activeChatReadOnly || streaming || loadingMessages"
+                        @select="fileInput?.click()"
+                      >
+                        <UploadIcon />
+                        <span class="min-w-0 flex-1 truncate">{{ $t('chat.attachFiles') }}</span>
+                      </DropdownMenuItem>
+                      <ComposerConnectorsMenu
+                        :bot-id="currentBotId || ''"
+                        :bot-name="currentBot?.name || currentBotId || ''"
                       />
                     </DropdownMenuContent>
                   </DropdownMenu>
 
-                  <!-- While voice owns the composer the trailing slot holds
+                  <!-- The model selector truncates within the input controls row. -->
+                  <div class="order-3 flex min-w-0 flex-1 basis-48 items-center justify-end gap-1 self-end">
+                    <DropdownMenu
+                      v-if="(!activeUsesExternalAgentComposer || activeUsesACPRuntime || activeUsesDirectRuntime) && voiceInputState === 'idle'"
+                      :open="iosNativeModelPicker ? false : modelPopoverOpen"
+                      :modal="false"
+                      @update:open="onModelPopoverOpenChange"
+                    >
+                      <DropdownMenuTrigger as-child>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          shape="circle"
+                          data-composer-model-trigger=""
+                          :disabled="!currentBotId || activeChatReadOnly || composerConfigPending"
+                          :class="runtimeModeChanging && !!currentBotId && !activeChatReadOnly && !composerAgentConfigPending ? 'disabled:opacity-100' : undefined"
+                          class="composer-pill-press min-w-0 shrink max-md:h-11"
+                          :style="{ maxWidth: `${modelTriggerMaxWidth}px` }"
+                          :title="modelTriggerLabel"
+                          :aria-label="modelTriggerLabel"
+                          @click="onComposerModelTriggerClick"
+                        >
+                          <!-- One transformable wrapper for the press squish —
+                             same contract as composer-continue-on's pill. -->
+                          <span class="composer-pill-content inline-flex min-w-0 items-center gap-2">
+                            <span class="min-w-0 truncate text-label text-composer-control-label">{{ modelTriggerLabel }}</span>
+                            <ChevronDown
+                              class="size-3.5 shrink-0 text-muted-foreground"
+                              :stroke-width="1.5"
+                            />
+                          </span>
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent
+                        class="w-72 max-w-[calc(100vw-2rem)]"
+                        position-strategy="absolute"
+                        align="end"
+                        side="top"
+                        :collision-padding="8"
+                        @escape-key-down="onModelMenuEscape"
+                      >
+                        <ComposerModelMenuCompact
+                          v-if="usesPhoneModelPicker"
+                          v-model:page="phoneModelMenuPage"
+                          :payload="iosComposerModelPayload"
+                          @select-model="onComposerModelValueSelected"
+                          @set-reasoning-effort="onComposerReasoningEffortSelected"
+                          @retry="retryDirectModelCatalog"
+                          @open-settings="openAgentSettings(false)"
+                        />
+                        <ComposerModelMenu
+                          v-else
+                          :model-value="composerModelId"
+                          :model-label="selectedModelLabel || $t('chat.modelDefault')"
+                          :default-model-id="composerDefaultModelId"
+                          :reasoning-effort="composerReasoningEffort"
+                          :reasoning-options="composerReasoningOptions"
+                          :models="composerModels"
+                          :providers="composerModelProviders"
+                          :none-label="activeUsesDirectRuntime && composerDefaultModelId && composerDefaultModelId !== 'default' ? composerDefaultModelLabel : undefined"
+                          :show-reasoning="!activeUsesDirectRuntime || !!composerReasoningOptions?.length"
+                          :loading="composerModelsLoading"
+                          :error="modelCatalogMenuError"
+                          :auth-required="directRuntimeAuthRequired"
+                          @update:model-value="onComposerModelValueSelected"
+                          @update:reasoning-effort="onComposerReasoningEffortSelected"
+                          @retry="retryDirectModelCatalog"
+                          @settings="openAgentSettings(false)"
+                        />
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                    <ComposerModelSheet
+                      v-if="usesPhoneModelPicker"
+                      v-model:open="webModelSheetOpen"
+                      :payload="iosComposerModelPayload"
+                      @select-model="onComposerModelValueSelected"
+                      @set-reasoning-effort="onComposerReasoningEffortSelected"
+                      @retry="retryDirectModelCatalog"
+                      @open-settings="webModelSheetOpen = false; openAgentSettings(false)"
+                    />
+
+                    <!-- While voice owns the composer the trailing slot holds
                        the voice pair instead of mic/send: ✗ cancels (also
                        aborts an in-flight transcription), ✓ stops and
                        transcribes — the ✓ keeps the mic's filled-primary
                        circle language so the control the user started with is
                        the one they commit with. -->
-                  <div
-                    v-if="voiceInputState !== 'idle'"
-                    class="flex shrink-0 items-center gap-2"
-                  >
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      shape="circle"
-                      :aria-label="$t('chat.voiceInput.cancel')"
-                      class="text-muted-foreground max-md:size-11"
-                      @click="cancelVoiceInput"
+                    <div
+                      v-if="voiceInputState !== 'idle'"
+                      class="flex shrink-0 items-center gap-2"
                     >
-                      <X class="size-4 max-md:size-5" />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="icon-sm"
-                      shape="circle"
-                      :disabled="voiceInputState === 'transcribing'"
-                      :aria-label="$t('chat.voiceInput.confirm')"
-                      class="max-md:size-11"
-                      @click="stopVoiceInput"
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        shape="circle"
+                        :aria-label="$t('chat.voiceInput.cancel')"
+                        class="text-muted-foreground max-md:size-11"
+                        @click="cancelVoiceInput"
+                      >
+                        <X class="size-4 max-md:size-5" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="icon-sm"
+                        shape="circle"
+                        :disabled="voiceInputState === 'transcribing'"
+                        :aria-label="$t('chat.voiceInput.confirm')"
+                        class="max-md:size-11"
+                        @click="stopVoiceInput"
+                      >
+                        <Spinner
+                          v-if="voiceInputState === 'transcribing'"
+                          class="size-4 max-md:size-5"
+                        />
+                        <Check
+                          v-else
+                          class="size-4 max-md:size-5"
+                        />
+                      </Button>
+                    </div>
+                    <div
+                      v-else
+                      class="relative size-8 max-md:size-11 shrink-0"
                     >
-                      <Spinner
-                        v-if="voiceInputState === 'transcribing'"
-                        class="size-4 max-md:size-5"
-                      />
-                      <Check
-                        v-else
-                        class="size-4 max-md:size-5"
-                      />
-                    </Button>
-                  </div>
-                  <div
-                    v-else
-                    class="relative size-8 max-md:size-11 shrink-0"
-                  >
-                    <!-- Mic and send share this one slot (never both visible):
+                      <!-- Mic and send share this one slot (never both visible):
                          with nothing to send, voice input IS the affordance
                          here; typing (or attaching) hands it to send. Mic is a
                          filled PRIMARY circle at rest (near-black, not brand —
@@ -843,7 +880,7 @@
                          (voiceInputEnabled, see script): its wrapper stays
                          here, v-if'd out of the tree, until the default
                          transcription model lands. -->
-                    <!-- Inactive stand-in while voice input is shelved: the
+                      <!-- Inactive stand-in while voice input is shelved: the
                          send circle's grayed self — the same primary fill the
                          mic wore, dimmed by the design system's disabled
                          opacity-40, carrying the send glyph so activation
@@ -853,125 +890,126 @@
                          visibility lives on the wrapper: the button's own
                          dimming never fights the fade. Delete it when
                          voiceInputEnabled flips on. -->
-                    <div
-                      v-if="!voiceInputEnabled"
-                      class="absolute inset-0 transition-[opacity,scale] duration-[188ms] ease-[ease] motion-reduce:transition-none"
-                      :class="inactiveSlotVisible ? 'scale-100 opacity-100' : 'pointer-events-none scale-70 opacity-0'"
-                    >
-                      <Button
-                        type="button"
-                        variant="primary"
-                        shape="circle"
-                        disabled
-                        aria-hidden="true"
-                        class="size-full"
+                      <div
+                        v-if="!voiceInputEnabled"
+                        class="absolute inset-0 transition-[opacity,scale] duration-[188ms] ease-[ease] motion-reduce:transition-none"
+                        :class="inactiveSlotVisible ? 'scale-100 opacity-100' : 'pointer-events-none scale-70 opacity-0'"
                       >
-                        <svg
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="2.5"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          class="size-[18px] max-md:size-5"
+                        <Button
+                          type="button"
+                          variant="primary"
+                          shape="circle"
+                          disabled
                           aria-hidden="true"
+                          class="size-full"
                         >
-                          <path d="M12 19 V5.75" />
-                          <path d="M6.5 10.5 L12 5 L17.5 10.5" />
-                        </svg>
-                      </Button>
-                    </div>
-                    <div
-                      v-if="voiceInputEnabled"
-                      class="absolute inset-0 transition-[opacity,scale] duration-[188ms] ease-[ease] motion-reduce:transition-none"
-                      :class="inactiveSlotVisible ? 'scale-100 opacity-100' : 'pointer-events-none scale-70 opacity-0'"
-                    >
-                      <Button
-                        type="button"
-                        variant="primary"
-                        shape="circle"
-                        :disabled="voiceInputDisabled"
-                        :title="voiceInputLabel"
-                        :aria-label="voiceInputLabel"
-                        class="size-full"
-                        @click="handleVoiceInput"
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2.5"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            class="size-[18px] max-md:size-5"
+                            aria-hidden="true"
+                          >
+                            <path d="M12 19 V5.75" />
+                            <path d="M6.5 10.5 L12 5 L17.5 10.5" />
+                          </svg>
+                        </Button>
+                      </div>
+                      <div
+                        v-if="voiceInputEnabled"
+                        class="absolute inset-0 transition-[opacity,scale] duration-[188ms] ease-[ease] motion-reduce:transition-none"
+                        :class="inactiveSlotVisible ? 'scale-100 opacity-100' : 'pointer-events-none scale-70 opacity-0'"
                       >
-                        <!-- Rendered only while idle (the v-else of the
+                        <Button
+                          type="button"
+                          variant="primary"
+                          shape="circle"
+                          :disabled="voiceInputDisabled"
+                          :title="voiceInputLabel"
+                          :aria-label="voiceInputLabel"
+                          class="size-full"
+                          @click="handleVoiceInput"
+                        >
+                          <!-- Rendered only while idle (the v-else of the
                              recording/transcribing bar), so the glyph has no
                              busy states of its own. -->
-                        <svg
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="2.5"
-                          stroke-linecap="round"
-                          class="size-4.5 max-md:size-5"
-                          aria-hidden="true"
-                        >
-                          <!-- Relaxed envelope: the center bar spans only 14 of
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2.5"
+                            stroke-linecap="round"
+                            class="size-4.5 max-md:size-5"
+                            aria-hidden="true"
+                          >
+                            <!-- Relaxed envelope: the center bar spans only 14 of
                                the 24 viewBox units — the full-18 spike made the
                                glyph read tense. Ends are vertical ovals
                                (2.5 × 3.5 — a hair taller than pure circles), mids
                                hold half the max (7). The 4.5-unit gaps are
                                untouched: denser spacing smudges at this size. -->
-                          <path d="M3 11.5v1" />
-                          <path d="M7.5 8.5v7" />
-                          <path d="M12 5v14" />
-                          <path d="M16.5 8.5v7" />
-                          <path d="M21 11.5v1" />
-                        </svg>
-                      </Button>
-                    </div>
-                    <!-- Send and stop are one brand circle: the surface never
+                            <path d="M3 11.5v1" />
+                            <path d="M7.5 8.5v7" />
+                            <path d="M12 5v14" />
+                            <path d="M16.5 8.5v7" />
+                            <path d="M21 11.5v1" />
+                          </svg>
+                        </Button>
+                      </div>
+                      <!-- Send and stop are one brand circle: the surface never
                          changes between the two states, only the glyph cross-fades
                          (arrow ⇄ stop square), so the button can't blink color or
                          shape mid-turn. The resolved action owns both glyph and click. -->
-                    <div
-                      class="absolute inset-0 [transition:opacity_150ms_ease,scale_281ms_cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none"
-                      :class="sendButtonVisible ? 'scale-100 opacity-100' : 'pointer-events-none scale-0 opacity-0'"
-                    >
-                      <Button
-                        type="button"
-                        variant="brand"
-                        shape="circle"
-                        :disabled="composerButton.disabled"
-                        :aria-description="composerActionReason || undefined"
-                        :class="composerButton.preserveOpacity ? 'disabled:opacity-100' : undefined"
-                        :aria-busy="composerButton.busy || undefined"
-                        :aria-label="$t(composerButton.labelKey)"
-                        class="size-full"
-                        @click="handleSendButton"
+                      <div
+                        class="absolute inset-0 [transition:opacity_150ms_ease,scale_281ms_cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none"
+                        :class="sendButtonVisible ? 'scale-100 opacity-100' : 'pointer-events-none scale-0 opacity-0'"
                       >
-                        <span
-                          class="grid size-[18px] max-md:size-5 shrink-0 place-items-center"
-                          aria-hidden="true"
+                        <Button
+                          type="button"
+                          variant="brand"
+                          shape="circle"
+                          :disabled="composerButton.disabled"
+                          :aria-description="composerActionReason || undefined"
+                          :class="composerButton.preserveOpacity ? 'disabled:opacity-100' : undefined"
+                          :aria-busy="composerButton.busy || undefined"
+                          :aria-label="$t(composerButton.labelKey)"
+                          class="size-full"
+                          @click="handleSendButton"
                         >
-                          <!-- The arrow, which bends into the busy ring while a
-                               first send waits for the server. -->
-                          <SendMorphIcon
-                            :busy="composerButton.busy"
-                            class="col-start-1 row-start-1 size-[18px] max-md:size-5 transition-opacity duration-200 ease-out motion-reduce:transition-none"
-                            :class="composerButton.icon === 'stop' ? 'opacity-0' : 'opacity-100'"
-                          />
-                          <svg
-                            viewBox="0 0 24 24"
-                            fill="currentColor"
-                            class="col-start-1 row-start-1 size-4 max-md:size-4.5 transition-opacity duration-200 ease-out motion-reduce:transition-none"
-                            :class="composerButton.icon === 'stop' ? 'opacity-100' : 'opacity-0'"
+                          <span
+                            class="grid size-[18px] max-md:size-5 shrink-0 place-items-center"
+                            aria-hidden="true"
                           >
-                            <rect
-                              x="4"
-                              y="4"
-                              width="16"
-                              height="16"
-                              rx="3"
+                            <!-- The arrow, which bends into the busy ring while a
+                               first send waits for the server. -->
+                            <SendMorphIcon
+                              :busy="composerButton.busy"
+                              class="col-start-1 row-start-1 size-[18px] max-md:size-5 transition-opacity duration-200 ease-out motion-reduce:transition-none"
+                              :class="composerButton.icon === 'stop' ? 'opacity-0' : 'opacity-100'"
                             />
-                          </svg>
-                        </span>
-                      </Button>
+                            <svg
+                              viewBox="0 0 24 24"
+                              fill="currentColor"
+                              class="col-start-1 row-start-1 size-4 max-md:size-4.5 transition-opacity duration-200 ease-out motion-reduce:transition-none"
+                              :class="composerButton.icon === 'stop' ? 'opacity-100' : 'opacity-0'"
+                            >
+                              <rect
+                                x="4"
+                                y="4"
+                                width="16"
+                                height="16"
+                                rx="3"
+                              />
+                            </svg>
+                          </span>
+                        </Button>
+                      </div>
                     </div>
                   </div>
-                </div>
+                </template>
               </div>
               <!-- Session controls sit outside the input surface as bare text
                  triggers — no chrome at rest, the label itself shifts
@@ -981,6 +1019,7 @@
                  Keep this row's height while recording so the dock stays
                  stable. -->
               <div
+                v-if="!iosNativeComposer"
                 data-composer-context-row
                 class="flex min-w-0 items-center gap-1 px-2"
                 :class="isWelcome
@@ -1351,7 +1390,30 @@ import MediaGalleryLightbox from './media-gallery-lightbox.vue'
 import SessionInfoRing from './session-info-ring.vue'
 import { useSessionInfo } from '../composables/useSessionInfo'
 import ComposerModelMenu from './composer-model-menu.vue'
-import { EFFORT_LABELS, REASONING_EFFORT_DISABLE, defaultEffortSelection, displayedEffort, reconcileStoredEffort } from '@/pages/bots/components/reasoning-effort'
+import ComposerModelSheet from './composer-model-sheet.vue'
+import ComposerModelMenuCompact from './composer-model-menu-compact.vue'
+import { useIsMobile } from '@/composables/useIsMobile'
+import { EFFORT_LABELS, REASONING_EFFORT_DISABLE, defaultEffortSelection, displayedEffort, reconcileStoredEffort, selectableEfforts } from '@/pages/bots/components/reasoning-effort'
+import { getModelDescription } from '@/utils/model-description'
+import {
+  closeIosComposerModelPicker,
+  hasIosNativeChrome,
+  iosComposerBottomInset,
+  iosInlineEditActive,
+  onIosChatJumpToBottom,
+  openIosComposerModelPicker,
+  registerIosComposerController,
+  registerIosComposerModelController,
+  resignIosNativeComposer,
+  syncIosComposerModelState,
+  triggerIosHaptic,
+  type IosNativeComposerHandle,
+  type IosNativeComposerMenuItem,
+  type IosNativeComposerState,
+  type IosNativeComposerModelGroup,
+  type IosNativeComposerModelOption,
+  type IosNativeComposerModelPayload,
+} from '@/shells/mobile/ios-chat-extensions'
 import { useMediaGallery } from '../composables/useMediaGallery'
 import { ATTACHMENT_ANIM_MS, attachmentToFile, fileToAttachment, useComposerAttachments } from '../composables/useComposerAttachments'
 import { useComposerDrafts } from '../composables/useComposerDrafts'
@@ -2455,7 +2517,16 @@ function runLocalQuickAction(id: string, text = ''): boolean {
     return true
   }
   if (id === 'model') {
-    modelPopoverOpen.value = true
+    if (iosNativeModelPicker) {
+      resignIosNativeComposer()
+      openNativeComposerModelPicker()
+    }
+    else if (usesPhoneModelPicker.value) {
+      openWebModelSheet()
+    }
+    else {
+      modelPopoverOpen.value = true
+    }
     return true
   }
   if (id === 'permission' && activeIsPendingExternalAgent.value) {
@@ -3153,7 +3224,230 @@ watch([defaultExternalAgentSessionInput, defaultExternalAgentLoading, currentBot
   chatStore.stageDefaultExternalAgentSession(input, paneTarget.value)
 }, { immediate: true })
 
-watch([modelPopoverOpen, activeUsesACPRuntime, acpOperationScope], ([open, usesExternalAgent]) => {
+const iosNativeModelPicker = hasIosNativeChrome()
+// A phone without the native picker (Android shell, mobile browser) renders
+// the payload the iOS shell renders natively, in the same two forms: the model
+// pill opens a small menu, and the model command opens the full sheet with
+// search. The desktop dropdown's side-by-side submenus do not fit a phone.
+const isMobileViewport = useIsMobile()
+const usesPhoneModelPicker = computed(() => !iosNativeModelPicker && isMobileViewport.value)
+const webModelSheetOpen = ref(false)
+const phoneModelMenuPage = ref('root')
+const nativeModelSheetOpen = ref(false)
+const pinnedNativeModelSortId = ref('')
+let unregisterNativeComposerModelController: (() => void) | null = null
+
+const iosComposerNoneLabel = computed(() =>
+  activeUsesDirectRuntime.value && composerDefaultModelId.value && composerDefaultModelId.value !== 'default'
+    ? composerDefaultModelLabel.value
+    : undefined,
+)
+
+const iosComposerModelPayload = computed<IosNativeComposerModelPayload>(() => {
+  const providerMap = new Map<string, string>()
+  for (const p of composerModelProviders.value) {
+    if (p.id) providerMap.set(p.id, p.name ?? p.id)
+  }
+
+  const chatModels = composerModels.value.filter(m => m.type === 'chat')
+  const mappedOptions = chatModels.map((model) => {
+    const providerId = model.provider_id ?? ''
+    const value = model.id || model.model_id || ''
+    const label = model.name || model.model_id || ''
+    const modelId = model.model_id || ''
+    return {
+      value,
+      label,
+      modelId,
+      description: getModelDescription(model.config),
+      groupKey: providerId,
+      groupLabel: providerMap.get(providerId) ?? providerId,
+      keywords: [modelId, label],
+    }
+  })
+
+  const showGroupLabels = new Set(mappedOptions.map(o => o.groupKey)).size > 1
+  const groupMap = new Map<string, IosNativeComposerModelGroup>()
+  for (const opt of mappedOptions) {
+    let grp = groupMap.get(opt.groupKey)
+    if (!grp) {
+      grp = { key: opt.groupKey, label: opt.groupLabel, items: [] }
+      groupMap.set(opt.groupKey, grp)
+    }
+    const item: IosNativeComposerModelOption = {
+      value: opt.value,
+      label: opt.label,
+      modelId: opt.modelId,
+      description: opt.description,
+      keywords: opt.keywords,
+    }
+    grp.items.push(item)
+  }
+
+  const groups = Array.from(groupMap.values())
+  const pinnedSelected = mappedOptions.find(o => o.value === pinnedNativeModelSortId.value)
+  if (pinnedSelected) {
+    groups.sort((a, b) => Number(b.key === pinnedSelected.groupKey) - Number(a.key === pinnedSelected.groupKey))
+    const activeGroup = groups.find(g => g.key === pinnedSelected.groupKey)
+    if (activeGroup) {
+      activeGroup.items = [...activeGroup.items].sort(
+        (a, b) => Number(b.value === pinnedSelected.value) - Number(a.value === pinnedSelected.value),
+      )
+    }
+  }
+
+  const activeLookupId = composerModelId.value || composerDefaultModelId.value
+  const activePickerModel = composerModels.value.find(m => (m.id || m.model_id) === activeLookupId)
+  const showReasoningAllowed = !activeUsesDirectRuntime.value || Boolean(composerReasoningOptions.value?.length)
+  const efforts = composerReasoningOptions.value !== undefined
+    ? composerReasoningOptions.value.flatMap((option) => {
+        const value = option.value.trim()
+        return [{
+          value,
+          label: option.label.trim() || value,
+          description: option.description?.trim() || undefined,
+        }]
+      })
+    : selectableEfforts(activePickerModel?.reasoning).map(value => ({
+        value,
+        label: t(EFFORT_LABELS[value] ?? 'chat.reasoningOff'),
+        description: undefined,
+      }))
+
+  const currentEffort = composerReasoningOptions.value !== undefined
+    ? composerReasoningEffort.value
+    : displayedEffort(composerReasoningEffort.value, activePickerModel?.reasoning)
+
+  const noneOption = iosComposerNoneLabel.value
+    ? { value: '', label: iosComposerNoneLabel.value }
+    : null
+
+  return {
+    labels: {
+      title: t('chat.modelOverride'),
+      done: t('computerAccess.done'),
+      reasoningSection: t('chat.reasoningEffort'),
+      searchPlaceholder: t('bots.settings.searchModel'),
+      noModels: t('bots.settings.noModel'),
+      loading: t('common.loading'),
+      retry: t('common.retry'),
+      openSettings: t('bots.agent.openSettings'),
+    },
+    selectedModelId: composerModelId.value,
+    loading: composerModelsLoading.value,
+    error: modelCatalogMenuError.value || '',
+    authRequired: directRuntimeAuthRequired.value,
+    noneOption,
+    showGroupLabels,
+    groups,
+    totalModelCount: mappedOptions.length + (noneOption ? 1 : 0),
+    showReasoning: showReasoningAllowed && efforts.length > 0,
+    currentReasoningEffort: currentEffort,
+    reasoningEfforts: efforts,
+  }
+})
+
+function closeNativeComposerModelPicker(notifyNative = true) {
+  if (!nativeModelSheetOpen.value && !unregisterNativeComposerModelController) return
+  nativeModelSheetOpen.value = false
+  unregisterNativeComposerModelController?.()
+  unregisterNativeComposerModelController = null
+  if (notifyNative) {
+    closeIosComposerModelPicker()
+  }
+}
+
+function openNativeComposerModelPicker() {
+  if (!iosNativeModelPicker || !currentBotId.value || activeChatReadOnly.value || composerConfigPending.value) return
+  modelPopoverOpen.value = false
+  if (nativeModelSheetOpen.value) return
+
+  if (document.activeElement instanceof HTMLElement && document.activeElement.matches('textarea, input, [contenteditable="true"]')) {
+    document.activeElement.blur()
+  }
+
+  pinnedNativeModelSortId.value = composerModelId.value
+  unregisterNativeComposerModelController?.()
+  unregisterNativeComposerModelController = registerIosComposerModelController({
+    selectModel: (value) => {
+      void onComposerModelValueSelected(value)
+    },
+    setReasoningEffort: (value) => {
+      void onComposerReasoningEffortSelected(value)
+    },
+    retry: () => {
+      retryDirectModelCatalog()
+    },
+    openSettings: () => {
+      closeNativeComposerModelPicker(false)
+      openAgentSettings(false)
+    },
+    onClosed: () => {
+      closeNativeComposerModelPicker(false)
+    },
+  })
+  nativeModelSheetOpen.value = true
+  triggerIosHaptic('light')
+  openIosComposerModelPicker(iosComposerModelPayload.value)
+}
+
+function openWebModelSheet() {
+  if (!currentBotId.value || activeChatReadOnly.value || composerConfigPending.value) return
+  modelPopoverOpen.value = false
+  if (webModelSheetOpen.value) return
+  // A bottom sheet and the keyboard compete for the same edge.
+  if (document.activeElement instanceof HTMLElement && document.activeElement.matches('textarea, input, [contenteditable="true"]')) {
+    document.activeElement.blur()
+  }
+  pinnedNativeModelSortId.value = composerModelId.value
+  webModelSheetOpen.value = true
+}
+
+function onModelPopoverOpenChange(next: boolean) {
+  if (iosNativeModelPicker) {
+    modelPopoverOpen.value = false
+    if (next) openNativeComposerModelPicker()
+    return
+  }
+  if (next) phoneModelMenuPage.value = 'root'
+  modelPopoverOpen.value = next
+}
+
+// Back (Escape, and the system back the shell maps to it) steps out of a
+// submenu of the phone menu before it closes the menu.
+function onModelMenuEscape(event: KeyboardEvent) {
+  if (!usesPhoneModelPicker.value || phoneModelMenuPage.value === 'root') return
+  event.preventDefault()
+  phoneModelMenuPage.value = 'root'
+}
+
+function onComposerModelTriggerClick(event: MouseEvent) {
+  if (!iosNativeModelPicker) return
+  event.preventDefault()
+  openNativeComposerModelPicker()
+}
+
+watch([isVisible, usesPhoneModelPicker], ([visible, usesPhone]) => {
+  if (!visible || !usesPhone) webModelSheetOpen.value = false
+})
+
+if (iosNativeModelPicker) {
+  watch(isVisible, (visible) => {
+    if (!visible && nativeModelSheetOpen.value) {
+      closeNativeComposerModelPicker(true)
+    }
+  })
+  onDeactivated(() => {
+    if (nativeModelSheetOpen.value) {
+      closeNativeComposerModelPicker(true)
+    }
+  })
+  onBeforeUnmount(() => {
+    closeNativeComposerModelPicker(true)
+  })
+}
+
+watch([() => modelPopoverOpen.value || nativeModelSheetOpen.value || webModelSheetOpen.value, activeUsesACPRuntime, acpOperationScope], ([open, usesExternalAgent]) => {
   if (!open || !usesExternalAgent) return
   void refreshACPComposerConfig().catch((error) => {
     composerError.value = resolveApiErrorMessage(error, t('chat.agentSwitchFailed'))
@@ -3818,6 +4112,8 @@ const stopAuthSessionCleanup = onAuthSessionCleared(() => {
 const { inputDraftKey, saveInputDraft, clearAllDrafts } = useComposerDrafts({
   currentBotId,
   tabId: () => props.tabId,
+  sessionId: () => paneTarget.value.sessionId,
+  promotingDraft: () => draftSendStarting.value || creatingSession.value,
   inputText,
 })
 // Registered after useComposerDrafts so its draft restore runs first and
@@ -3867,7 +4163,10 @@ const dockMaskHeight = computed(() => dockEl.value?.maskHeight ?? `${COMPOSER_MA
 // No software-keyboard term: the browser itself moves the app out from under
 // the keyboard (Android resizes the page, iOS pans it), so the dock stays at
 // the pane's bottom and this padding only has to clear the dock.
-const messagesBottomPad = computed(() => `${dockHeight.value + COMPOSER_MASK_BELOW_PX + 24}px`)
+const iosNativeComposer = hasIosNativeChrome()
+// iOS: the native composer bar (and the keyboard under it) also covers the
+// bottom of the list, so the padding clears both the web dock and that inset.
+const messagesBottomPad = computed(() => `${dockHeight.value + COMPOSER_MASK_BELOW_PX + 24 + (iosNativeComposer ? iosComposerBottomInset.value : 0)}px`)
 
 // The textarea belongs to the pane, so when the dock hands the input slot
 // back after ask_user is resolved or canceled, it emits and we focus here.
@@ -3883,7 +4182,7 @@ watch([
   if (!failure || !isVisible.value) return
   if (failure.botId && failure.botId !== paneTarget.value.botId) return
   const failureScope = failure.composerScope?.trim()
-  const paneScope = inputDraftKey.value || 'chat'
+  const paneScope = paneComposerScope.value
   const renderedSessionId = paneTarget.value.sessionId ?? ''
   if (failureScope) {
     if (failureScope !== paneScope) return
@@ -4005,6 +4304,284 @@ const {
 
 useQueueTurnAnchors(messages, pinAfterSteer, pinAfterFollowUp)
 const showJumpToBottom = computed(() => showJumpToBottomFromScroll.value && !loadingChats.value)
+
+// iOS: the input row (text field, ＋ menu, model pill, send/stop) is a native
+// Liquid Glass bar pinned to the keyboard. This pane stays its business owner:
+// it pushes presentation state and answers taps / text edits. The web dock
+// keeps everything stacked above the row (attachments, slash list, ask_user,
+// approvals, follow-up queue).
+const isKeptAliveActive = ref(true)
+onActivated(() => {
+  isKeptAliveActive.value = true
+})
+onDeactivated(() => {
+  isKeptAliveActive.value = false
+})
+
+const iosComposerOwner = computed(() =>
+  iosNativeComposer
+  && isKeptAliveActive.value
+  && isVisible.value
+  && isActive.value
+  && !!currentBotId.value,
+)
+const iosComposerShown = computed(() => iosComposerOwner.value
+  && !composerReadOnly.value
+  && (dockEl.value?.composerVisible ?? true)
+  && !iosInlineEditActive.value)
+// Echo guard: text the native field just sent is never pushed back (that would
+// reset the caret / marked IME text mid-typing). Any other change is pushed.
+let iosLastNativeText: string | null = null
+let iosTextPushPending = true
+
+const iosComposerMenuItems = computed<IosNativeComposerMenuItem[]>(() => {
+  const attachDisabled = !currentBotId.value || activeChatReadOnly.value || streaming.value || loadingMessages.value
+  const isZh = String(locale.value || '').toLowerCase().startsWith('zh')
+  const items: IosNativeComposerMenuItem[] = [
+    {
+      id: 'camera',
+      title: isZh ? '拍照' : 'Camera',
+      icon: 'camera',
+      disabled: attachDisabled,
+    },
+    {
+      id: 'photos',
+      title: isZh ? '照片' : 'Photos',
+      icon: 'photo.on.rectangle',
+      disabled: attachDisabled,
+    },
+    {
+      id: 'files',
+      title: isZh ? '文件' : 'Files',
+      icon: 'folder',
+      disabled: attachDisabled,
+    },
+  ]
+  if (!hasRenderedSession.value && enabledBotAgents.value.length) {
+    items.push({
+      id: 'agent-menu',
+      title: `${t('chat.agent')}: ${composerAgentName.value}`,
+      icon: 'person.crop.circle',
+      disabled: !canChangeAgent.value,
+      children: [
+        { id: 'agent:memoh', title: t('chat.agentMemoh'), checked: !activeUsesExternalAgentComposer.value },
+        ...enabledBotAgents.value.map(agent => ({
+          id: `agent:${agent.id}`,
+          title: botAgentName(agent),
+          checked: activeUsesExternalAgentComposer.value && activeBotAgentID.value === agent.id,
+        })),
+      ],
+    })
+  }
+  if (runtimeModes.value.length) {
+    items.push({
+      id: 'mode-menu',
+      title: `${runtimeModeLabel.value}: ${currentRuntimeMode.value?.name || currentRuntimeModeId.value}`,
+      icon: 'slider.horizontal.3',
+      disabled: runtimeModeDisabled.value,
+      children: runtimeModes.value.map(mode => ({
+        id: `mode:${mode.id ?? ''}`,
+        title: mode.name || mode.id || '',
+        checked: mode.id === currentRuntimeModeId.value,
+        disabled: unavailableRuntimeModes.value.includes(mode.id ?? ''),
+      })),
+    })
+  }
+  return items
+})
+const iosModelPillAvailable = computed(() =>
+  (!activeUsesExternalAgentComposer.value || activeUsesACPRuntime.value || activeUsesDirectRuntime.value)
+  && voiceInputState.value === 'idle')
+
+const iosComposerState = computed<IosNativeComposerState>(() => ({
+  visible: iosComposerShown.value,
+  isWelcome: Boolean(isWelcome.value),
+  placeholder: composerPlaceholder.value,
+  modelLabel: modelTriggerLabel.value ?? '',
+  showModel: iosModelPillAvailable.value,
+  modelDisabled: !currentBotId.value || activeChatReadOnly.value || composerConfigPending.value,
+  sendDisabled: composerButton.value.disabled,
+  icon: composerButton.value.icon === 'stop' ? 'stop' : 'send',
+  busy: Boolean(composerButton.value.busy),
+  inputDisabled: !currentBotId.value || composerReadOnly.value || firstSendAwaiting.value || stopPending.value,
+  sendLabel: t(composerButton.value.labelKey),
+  attachLabel: t('chat.attachFiles'),
+  menuLabel: t('chat.composerActions'),
+  menuItems: iosComposerMenuItems.value,
+}))
+
+if (iosNativeComposer) {
+  let composerHandle: IosNativeComposerHandle | null = null
+  const unregisterJumpToBottom = onIosChatJumpToBottom(() => {
+    if (iosComposerOwner.value) {
+      scrollToBottom()
+    }
+  })
+  const pushIosComposer = (force = false) => {
+    if (!composerHandle || !iosComposerOwner.value) return
+    const state: IosNativeComposerState = { ...iosComposerState.value }
+    if (iosTextPushPending || force) {
+      state.text = inputText.value
+      iosTextPushPending = false
+    }
+    composerHandle.sync(state, force)
+  }
+  const pushIosJumpToBottom = () => {
+    if (!composerHandle || !iosComposerOwner.value) return
+    const visible = Boolean(!isWelcome.value && !composerReadOnly.value && showJumpToBottom.value)
+    const bottomOffset = Math.round(Math.max(0, dockHeight.value) + COMPOSER_MASK_BELOW_PX + 12)
+    composerHandle.syncJumpToBottom(visible, bottomOffset)
+  }
+  watch(inputText, (text) => {
+    if (iosLastNativeText !== null && text === iosLastNativeText) {
+      iosLastNativeText = null
+      return
+    }
+    iosLastNativeText = null
+    iosTextPushPending = true
+    pushIosComposer(true)
+  })
+  watch(iosComposerState, () => pushIosComposer(), { deep: true })
+  if (iosNativeModelPicker) {
+    watch(
+      [iosComposerOwner, iosComposerModelPayload] as const,
+      ([owner, payload]) => {
+        if (!owner) return
+        syncIosComposerModelState(payload)
+      },
+      { immediate: true, deep: true },
+    )
+    watch(
+      iosComposerOwner,
+      (owner) => {
+        if (!owner) {
+          if (!nativeModelSheetOpen.value) {
+            unregisterNativeComposerModelController?.()
+            unregisterNativeComposerModelController = null
+          }
+          return
+        }
+        unregisterNativeComposerModelController?.()
+        unregisterNativeComposerModelController = registerIosComposerModelController({
+          selectModel: (value) => {
+            void onComposerModelValueSelected(value)
+          },
+          setReasoningEffort: (value) => {
+            void onComposerReasoningEffortSelected(value)
+          },
+          retry: () => {
+            retryDirectModelCatalog()
+          },
+          openSettings: () => {
+            closeNativeComposerModelPicker(false)
+            openAgentSettings(false)
+          },
+          onClosed: () => {
+            closeNativeComposerModelPicker(false)
+          },
+        })
+        syncIosComposerModelState(iosComposerModelPayload.value, true)
+      },
+      { immediate: true, flush: 'sync' },
+    )
+  }
+  watch(
+    [
+      () => Boolean(!isWelcome.value && !composerReadOnly.value && showJumpToBottom.value),
+      () => Math.round(Math.max(0, dockHeight.value) + COMPOSER_MASK_BELOW_PX + 12),
+    ] as const,
+    () => pushIosJumpToBottom(),
+  )
+  watch(iosComposerOwner, (owner) => {
+    if (!owner) {
+      composerHandle?.release({ ...iosComposerState.value, visible: false })
+      composerHandle = null
+      return
+    }
+    composerHandle?.release()
+    composerHandle = registerIosComposerController({
+      setText: (text) => {
+        iosLastNativeText = text
+        inputText.value = text
+      },
+      sendOrStop: () => {
+        if (composerButton.value.disabled) return
+        handleSendButton()
+      },
+      openModelPicker: () => {
+        openNativeComposerModelPicker()
+      },
+      menuSelect: (id) => {
+        if (id === 'camera' || id === 'photos' || id === 'files' || id === 'attach') {
+          const input = fileInput.value
+          if (!input) return
+          const prevAccept = input.getAttribute('accept')
+          const prevCapture = input.getAttribute('capture')
+          if (id === 'camera') {
+            input.setAttribute('accept', 'image/*')
+            input.setAttribute('capture', 'environment')
+          }
+          else if (id === 'photos') {
+            input.setAttribute('accept', 'image/*')
+            input.removeAttribute('capture')
+          }
+          else {
+            input.removeAttribute('capture')
+          }
+          input.click()
+          setTimeout(() => {
+            if (prevAccept !== null) input.setAttribute('accept', prevAccept)
+            else input.removeAttribute('accept')
+            if (prevCapture !== null) input.setAttribute('capture', prevCapture)
+            else input.removeAttribute('capture')
+          }, 300)
+        }
+        else if (id === 'agent:memoh') selectMemohAgent()
+        else if (id.startsWith('agent:')) {
+          const agent = enabledBotAgents.value.find(item => item.id === id.slice('agent:'.length))
+          if (agent) void selectBotAgent(agent)
+        }
+        else if (id.startsWith('mode:')) void onRuntimeModeSelected(id.slice('mode:'.length))
+      },
+      focusChanged: () => {},
+      attachFiles: (files) => {
+        for (const f of files) {
+          pendingFiles.value.push(f)
+        }
+      },
+    })
+    iosTextPushPending = true
+    pushIosComposer(true)
+    pushIosJumpToBottom()
+  }, { immediate: true, flush: 'sync' })
+  onBeforeUnmount(() => {
+    unregisterJumpToBottom()
+    composerHandle?.release({ ...iosComposerState.value, visible: false })
+    composerHandle = null
+  })
+  // When the keyboard lifts the composer, keep the latest message just clear
+  // of it — scroll only by the part it would now cover, never further (the
+  // pin reserve below a fresh turn is blank room, not content to reveal).
+  watch(iosComposerBottomInset, (next, prev) => {
+    if (next <= prev || !iosComposerOwner.value) return
+    void nextTick(() => requestAnimationFrame(() => {
+      const el = scrollEl.value
+      const last = lastMessageId.value ? findMessageElement(lastMessageId.value) : null
+      if (!el || !last) return
+      const viewportTop = el.getBoundingClientRect().top
+      const lastBottom = last.getBoundingClientRect().bottom - viewportTop
+      const visibleBottom = el.clientHeight - iosComposerBottomInset.value - dockHeight.value - 12
+      const overlap = lastBottom - visibleBottom
+      // Only when that message was in view before the lift (bottom-anchored).
+      if (overlap <= 0 || overlap > next - prev + 24) return
+      el.scrollTo({ top: el.scrollTop + overlap, behavior: 'smooth' })
+    }))
+  })
+}
+
+function handleIosMessagesPointerDown() {
+  if (iosNativeComposer) resignIosNativeComposer()
+}
 
 // Rail navigation parks the reader on a chosen turn, so escape follow —
 // otherwise the next streamed mutation would drag them back to the bottom.
@@ -4303,7 +4880,7 @@ async function executeComposerEnqueue(action: Extract<ComposerAction, { kind: 'e
   const sentDraftKey = inputDraftKey.value
   const sentContext = captureChatPaneSendContext(
     paneTarget.value,
-    inputDraftKey.value || 'chat',
+    paneComposerScope.value,
   )
   const submission = queueSubmissionGate.begin({ botId, sessionId, mode, text: queueText })
   if (!submission) return
@@ -4321,11 +4898,11 @@ async function executeComposerEnqueue(action: Extract<ComposerAction, { kind: 'e
     if (matchesChatPaneSendContext(
       sentContext,
       paneTarget.value,
-      inputDraftKey.value || 'chat',
+      paneComposerScope.value,
     )) {
       if (!inputText.value.trim()) {
         inputText.value = text
-        saveInputDraft(sentDraftKey, text)
+        saveInputDraft(inputDraftKey.value || sentDraftKey, text)
       }
       composerError.value = resolveApiErrorMessage(error, t('chat.sendFailed'))
     }
@@ -4343,7 +4920,7 @@ async function executeComposerSend(action: Extract<ComposerAction, { kind: 'send
   const sentDraftKey = inputDraftKey.value
   const sentContext = captureChatPaneSendContext(
     paneTarget.value,
-    inputDraftKey.value || 'chat',
+    paneComposerScope.value,
   )
   const pairSend = composerPair.captureSend()
   const sentModelId = pairSend.pair.modelId
@@ -4354,9 +4931,12 @@ async function executeComposerSend(action: Extract<ComposerAction, { kind: 'send
   // A draft's first send keeps its input on screen, locked, until the server
   // confirms it (onBeforeTurnAppend); a failure then leaves it where it is.
   const holdsInput = !sentContext.target.sessionId
+  let sentInputCleared = false
   const clearSentInput = (onSentPane = true) => {
+    sentInputCleared = true
     saveInputDraft(sentDraftKey, '')
     if (!onSentPane) return
+    saveInputDraft(inputDraftKey.value, '')
     inputText.value = ''
     pendingFiles.value = []
     requestedSkills.value = []
@@ -4375,7 +4955,7 @@ async function executeComposerSend(action: Extract<ComposerAction, { kind: 'send
     if (!matchesChatPaneSendContext(
       sentContext,
       paneTarget.value,
-      inputDraftKey.value || 'chat',
+      paneComposerScope.value,
     )) return
     inputText.value = text
     pendingFiles.value = files
@@ -4404,7 +4984,7 @@ async function executeComposerSend(action: Extract<ComposerAction, { kind: 'send
       const onSentPane = matchesChatPaneSendContext(
         { ...sentContext, target },
         { ...paneTarget.value, sessionId: paneView.value.sessionId },
-        inputDraftKey.value || 'chat',
+        paneComposerScope.value,
       )
       if (holdsInput) {
         clearSentInput(onSentPane)
@@ -4435,16 +5015,23 @@ async function executeComposerSend(action: Extract<ComposerAction, { kind: 'send
     if (!matchesChatPaneSendContext(
       sentContext,
       paneTarget.value,
-      inputDraftKey.value || 'chat',
+      paneComposerScope.value,
     )) return
     inputText.value = restore.input
-    saveInputDraft(sentDraftKey, restore.input)
+    saveInputDraft(inputDraftKey.value || sentDraftKey, restore.input)
     pendingFiles.value = files
     requestedSkills.value = skills
     if (commandPanelEvent.value?.type !== 'command_error') {
       composerError.value = restore.error
     }
     return
+  }
+  if (holdsInput && !sentInputCleared && result.ok) {
+    clearSentInput(matchesChatPaneSendContext(
+      sentContext,
+      paneTarget.value,
+      paneComposerScope.value,
+    ))
   }
   // The draft is consumed only here: a welcome send succeeded, so the pair
   // now lives server-side (spec P2′). Clearing any earlier — e.g. on a

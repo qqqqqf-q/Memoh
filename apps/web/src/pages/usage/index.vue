@@ -1,5 +1,13 @@
 <template>
-  <PageShell :title="$t('usage.title')">
+  <div
+    v-if="iosNativeChrome"
+    aria-hidden="true"
+    class="hidden"
+  />
+  <PageShell
+    v-else
+    :title="$t('usage.title')"
+  >
     <div class="space-y-8">
       <SettingsSection :title="$t('usage.filters')">
         <div class="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2">
@@ -309,7 +317,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, onActivated, onDeactivated, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuery } from '@pinia/colada'
 import { use } from 'echarts/core'
@@ -360,9 +368,16 @@ import type { HandlersDailyTokenUsage, HandlersModelTokenUsage, HandlersTokenUsa
 import { useSyncedQueryParam } from '@/composables/useSyncedQueryParam'
 import { formatDateTimeShort } from '@/utils/date-time'
 import { externalAgentDisplayName } from '@/utils/external-agent'
+import {
+  hasIosNativeChrome,
+  registerIosUsageController,
+  syncIosNativeUsageState,
+  type IosNativeUsagePayload,
+} from '@/shells/mobile/ios-native-chrome'
 
 use([CanvasRenderer, LineChart, BarChart, PieChart, GridComponent, TooltipComponent, LegendComponent])
 
+const iosNativeChrome = hasIosNativeChrome()
 const { t, locale } = useI18n()
 
 const selectedBotId = useSyncedQueryParam('bot', '')
@@ -1032,5 +1047,320 @@ function formatNumber(n: number): string {
   if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + 'M'
   if (n >= 1_000) return (n / 1_000).toFixed(1) + 'K'
   return String(n)
+}
+
+// ---- iOS Native Chrome Usage State Sync & Action Controller -----------------
+// Keeps 100% of Usage API queries, filter state, date conversion, and metrics
+// formatting inside Vue while driving the native iOS 27 Usage ViewController.
+const customRangeExplicit = ref(false)
+const cachedModelsByScope = ref<Record<string, HandlersModelTokenUsage[]>>({})
+
+watch(
+  [byModelData, selectedBotId, dateFrom, dateTo, selectedSessionType, selectedModelId],
+  ([models, botId, from, to, sessionType, modelId]) => {
+    if (!botId || modelId !== 'all') return
+    const valid = models.filter(m => m.model_id)
+    if (valid.length > 0) {
+      cachedModelsByScope.value[`${botId}|${from}|${to}|${sessionType}`] = valid
+    }
+  },
+  { immediate: true },
+)
+
+const nativeModelList = computed<HandlersModelTokenUsage[]>(() => {
+  const scopeKey = `${selectedBotId.value}|${dateFrom.value}|${dateTo.value}|${selectedSessionType.value}`
+  const base = cachedModelsByScope.value[scopeKey] ?? modelOptions.value
+  const map = new Map<string, HandlersModelTokenUsage>()
+  for (const m of base) {
+    if (m.model_id) map.set(m.model_id, m)
+  }
+  for (const m of modelOptions.value) {
+    if (m.model_id && !map.has(m.model_id)) map.set(m.model_id, m)
+  }
+  return [...map.values()]
+})
+
+const detectedRangePreset = computed<'7d' | '30d' | '90d' | 'custom'>(() => {
+  if (customRangeExplicit.value) return 'custom'
+  const startStr = customDateRange.value?.start?.toString() ?? ''
+  const endStr = customDateRange.value?.end?.toString() ?? ''
+  const checks: Array<[number, '7d' | '30d' | '90d']> = [
+    [7, '7d'],
+    [30, '30d'],
+    [90, '90d'],
+  ]
+  for (const [days, key] of checks) {
+    const r = presetRange(days)
+    if (r.start?.toString() === startStr && r.end?.toString() === endStr) {
+      return key
+    }
+  }
+  return 'custom'
+})
+
+if (iosNativeChrome) {
+  const iosUsagePayload = computed<IosNativeUsagePayload>(() => {
+    void locale.value
+    const botOpts = botList.value
+      .filter(b => Boolean(b.id))
+      .map(b => ({
+        value: b.id!,
+        label: b.display_name || b.name || b.id!,
+        selected: b.id === selectedBotId.value,
+      }))
+    const activeBot = botOpts.find(b => b.selected)
+
+    const endInclusive = customDateRange.value?.end?.toString()
+      ?? parseDateValue(dateTo.value)?.subtract({ days: 1 }).toString()
+      ?? dateTo.value
+    const startInclusive = customDateRange.value?.start?.toString() ?? dateFrom.value
+
+    const preset = detectedRangePreset.value
+    const rangeOpts = [
+      { value: '7d', label: t('usage.last7Days'), selected: preset === '7d' },
+      { value: '30d', label: t('usage.last30Days'), selected: preset === '30d' },
+      { value: '90d', label: t('usage.last90Days'), selected: preset === '90d' },
+      { value: 'custom', label: t('usage.customRange'), selected: preset === 'custom' },
+    ]
+    const activeRangeLabel = rangeOpts.find(r => r.value === preset)?.label ?? t('usage.last7Days')
+
+    const sessionOpts = [
+      { value: 'all', label: t('usage.allTypes'), selected: selectedSessionType.value === 'all' },
+      { value: 'chat', label: t('usage.chat'), selected: selectedSessionType.value === 'chat' },
+      { value: 'discuss', label: t('usage.discuss'), selected: selectedSessionType.value === 'discuss' },
+      { value: 'acp_agent', label: t('usage.acpAgent'), selected: selectedSessionType.value === 'acp_agent' },
+      { value: 'schedule', label: t('usage.schedule'), selected: selectedSessionType.value === 'schedule' },
+      { value: 'memory', label: t('usage.memory'), selected: selectedSessionType.value === 'memory' },
+    ]
+    const activeSessionLabel = sessionOpts.find(s => s.selected)?.label ?? t('usage.allTypes')
+
+    const modelOpts = [
+      { value: 'all', label: t('usage.allModels'), selected: selectedModelId.value === 'all' },
+      ...nativeModelList.value.map(m => ({
+        value: m.model_id!,
+        label: modelLabel(m),
+        selected: m.model_id === selectedModelId.value,
+      })),
+    ]
+    if (selectedModelId.value !== 'all' && !modelOpts.some(o => o.value === selectedModelId.value)) {
+      modelOpts.push({
+        value: selectedModelId.value,
+        label: selectedModelId.value,
+        selected: true,
+      })
+    }
+    const activeModelLabel = modelOpts.find(o => o.selected)?.label ?? t('usage.allModels')
+
+    const grandModelTokens = byModelData.value.reduce(
+      (acc, m) => acc + (m.input_tokens ?? 0) + (m.output_tokens ?? 0),
+      0,
+    )
+    const modelBreakdown = byModelData.value.map((m, idx) => {
+      const inp = m.input_tokens ?? 0
+      const out = m.output_tokens ?? 0
+      const tot = inp + out
+      const pct = grandModelTokens > 0 ? ((tot / grandModelTokens) * 100).toFixed(1) + '%' : '0.0%'
+      const short = m.model_name || m.model_slug || t('usage.unknown')
+      const prov = recordProviderLabel(m.provider_name)
+      return {
+        id: m.model_id || `${short}-${idx}`,
+        label: `${short} (${prov})`,
+        shortLabel: short,
+        provider: prov,
+        inputTokens: inp,
+        outputTokens: out,
+        totalTokens: tot,
+        formattedTotal: formatNumber(tot),
+        formattedInput: formatNumber(inp),
+        formattedOutput: formatNumber(out),
+        sharePercent: pct,
+      }
+    })
+
+    const days = allDays.value
+    const types = activeTypes.value
+    const maps = dayMaps.value
+    const dailySeries = days.map((day) => {
+      let inputTokens = 0
+      let outputTokens = 0
+      let cacheReadTokens = 0
+      for (const tp of types) {
+        const row = maps[tp].get(day)
+        if (!row) continue
+        inputTokens += row.input_tokens ?? 0
+        outputTokens += row.output_tokens ?? 0
+        cacheReadTokens += row.cache_read_tokens ?? 0
+      }
+      const noCacheTokens = Math.max(0, inputTokens - cacheReadTokens)
+      const cacheHitRate = inputTokens > 0
+        ? Number.parseFloat(((cacheReadTokens / inputTokens) * 100).toFixed(1))
+        : 0
+      return {
+        day,
+        shortDay: day.slice(5),
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        noCacheTokens,
+        cacheHitRate,
+      }
+    })
+
+    const records = recordsList.value.map(r => ({
+      id: String(r.id ?? `${r.created_at ?? ''}-${r.model_slug ?? ''}`),
+      time: formatDateTimeShort(r.created_at, { locale: locale.value }),
+      harness: r.session_type === 'memory' ? t('usage.memory') : harnessLabel(r.harness),
+      model: recordModelLabel(r),
+      provider: recordProviderLabel(r.provider_name),
+      inputFormatted: formatNumber(r.input_tokens ?? 0),
+      outputFormatted: formatNumber(r.output_tokens ?? 0),
+    }))
+
+    return {
+      labels: {
+        title: t('usage.title'),
+        filters: t('usage.filters'),
+        overview: t('usage.overview'),
+        selectBot: t('usage.selectBot'),
+        selectBotPlaceholder: t('usage.selectBotPlaceholder'),
+        timeRange: t('usage.timeRange'),
+        customRange: t('usage.customRange'),
+        dateFrom: t('usage.dateFrom'),
+        dateTo: t('usage.dateTo'),
+        sessionType: t('usage.sessionType'),
+        filterByModel: t('usage.filterByModel'),
+        totalInputTokens: t('usage.totalInputTokens'),
+        totalOutputTokens: t('usage.totalOutputTokens'),
+        avgCacheHitRate: t('usage.avgCacheHitRate'),
+        totalReasoningTokens: t('usage.totalReasoningTokens'),
+        modelDistribution: t('usage.modelDistribution'),
+        chartPie: t('usage.chartPie'),
+        chartBar: t('usage.chartBar'),
+        dailyTokens: t('usage.dailyTokens'),
+        cacheBreakdown: t('usage.cacheBreakdown'),
+        cacheHitRate: t('usage.cacheHitRate'),
+        totalInputSeries: t('usage.totalInput'),
+        totalOutputSeries: t('usage.totalOutput'),
+        inputTokensSeries: t('usage.inputTokens'),
+        outputTokensSeries: t('usage.outputTokens'),
+        cacheReadSeries: t('usage.cacheRead'),
+        noCacheSeries: t('usage.noCache'),
+        tokens: t('usage.tokens'),
+        noData: t('usage.noData'),
+        records: t('usage.records'),
+        noRecords: t('usage.noRecords'),
+        colInput: t('usage.colInputTokens'),
+        colOutput: t('usage.colOutputTokens'),
+        search: t('common.search'),
+        noResults: t('supermarket.noResults'),
+      },
+      selectedBotId: selectedBotId.value,
+      selectedBotDisplay: activeBot?.label ?? t('usage.selectBotPlaceholder'),
+      botOptions: botOpts,
+      activeRangePreset: preset,
+      showCustomDates: preset === 'custom',
+      timeRangeDisplay: activeRangeLabel,
+      dateFromInclusive: startInclusive,
+      dateToInclusive: endInclusive,
+      rangeOptions: rangeOpts,
+      selectedSessionType: selectedSessionType.value,
+      selectedSessionTypeDisplay: activeSessionLabel,
+      sessionTypeOptions: sessionOpts,
+      selectedModelId: selectedModelId.value,
+      selectedModelDisplay: activeModelLabel,
+      modelOptions: modelOpts,
+      hasSelectedBot: Boolean(selectedBotId.value),
+      isLoading: isLoading.value,
+      isRefreshing: isFetching.value || isRecordsFetching.value,
+      hasData: hasData.value,
+      overview: {
+        totalInput: formatNumber(summary.value.totalInputTokens),
+        totalOutput: formatNumber(summary.value.totalOutputTokens),
+        avgCacheHitRate: summary.value.avgCacheHitRate,
+        totalReasoning: formatNumber(summary.value.totalReasoningTokens),
+      },
+      modelChartType: modelChartType.value === 'bar' ? 'bar' : 'pie',
+      modelBreakdown,
+      dailySeries,
+      isRecordsLoading: isRecordsInitialLoading.value,
+      isRecordsFetching: isRecordsFetching.value,
+      recordsSummary: recordsPaginationSummary.value,
+      recordsPage: recordsPageNumber.value,
+      recordsTotalPages: recordsTotalPages.value,
+      records,
+    }
+  })
+
+  const usageControllerActions = {
+    selectBot: (botId: string) => {
+      if (botId && botId !== selectedBotId.value) {
+        selectedModelId.value = 'all'
+        selectedBotId.value = botId
+      }
+    },
+    setRangePreset: (preset: '7d' | '30d' | '90d' | 'custom') => {
+      if (preset === 'custom') {
+        customRangeExplicit.value = true
+        return
+      }
+      customRangeExplicit.value = false
+      const days = preset === '30d' ? 30 : preset === '90d' ? 90 : 7
+      customDateRange.value = presetRange(days)
+    },
+    setCustomRange: (fromInclusive: string, toInclusive: string) => {
+      const parsedStart = parseDateValue(fromInclusive)
+      const parsedEnd = parseDateValue(toInclusive)
+      if (!parsedStart || !parsedEnd) return
+      customRangeExplicit.value = true
+      if (parsedStart.compare(parsedEnd) <= 0) {
+        customDateRange.value = { start: parsedStart, end: parsedEnd }
+      }
+      else {
+        customDateRange.value = { start: parsedEnd, end: parsedStart }
+      }
+    },
+    setSessionType: (sessionType: string) => {
+      selectedSessionType.value = sessionType
+    },
+    setModel: (modelId: string) => {
+      selectedModelId.value = modelId
+    },
+    setChartType: (chartType: 'pie' | 'bar') => {
+      modelChartType.value = chartType
+    },
+    setRecordsPage: (page: number) => {
+      setRecordsPage(page)
+    },
+    refresh: () => {
+      if (selectedBotId.value) {
+        void Promise.all([refetch(), refetchRecords()])
+      }
+    },
+  }
+
+  let unregisterUsageController: (() => void) | null = null
+  const attachBridge = () => {
+    unregisterUsageController ??= registerIosUsageController(usageControllerActions)
+    syncIosNativeUsageState(iosUsagePayload.value, true)
+  }
+  const detachBridge = () => {
+    unregisterUsageController?.()
+    unregisterUsageController = null
+  }
+
+  watch(iosUsagePayload, (payload) => {
+    syncIosNativeUsageState(payload)
+  }, { immediate: true })
+
+  onMounted(attachBridge)
+  onActivated(() => {
+    attachBridge()
+    if (selectedBotId.value) {
+      void refetch()
+      void refetchRecords()
+    }
+  })
+  onDeactivated(detachBridge)
+  onBeforeUnmount(detachBridge)
 }
 </script>

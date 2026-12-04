@@ -310,6 +310,11 @@ import {
 } from '@/lib/desktop-shell'
 import { useDesktopUpdates } from '@/composables/useDesktopUpdates'
 import { SettingsRow, SettingsSection } from '@felinic/ui'
+import {
+  useMobilePageSchema,
+  useRasterizedSvgDataUrl,
+  type MobileRowSchema,
+} from '@/shells/mobile/schema-page'
 import { resolveApiErrorMessage } from '@/utils/api-error'
 import { useCapabilitiesStore } from '@/store/capabilities'
 import { useSettingsStore } from '@/store/settings'
@@ -517,6 +522,158 @@ async function runDesktopUpdateAction() {
     actionPending.value = false
   }
 }
+
+const rasterizedLogoUrl = useRasterizedSvgDataUrl('/logo.svg', 168)
+
+function linkIconKey(labelKey: string): string {
+  if (labelKey === 'about.github') return 'github'
+  if (labelKey === 'about.docs') return 'docs'
+  if (labelKey === 'about.feedback') return 'feedback'
+  return 'external'
+}
+
+function normalizeReleaseNotesMarkdown(raw: string): string {
+  return cleanMarkdownBody(raw)
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, '\'')
+    .replace(/^(#{1,6})\s+/gm, '$1 ')
+}
+
+useMobilePageSchema(
+  'about',
+  () => {
+    const updateRows: MobileRowSchema[] = []
+    if (desktopUpdates.value) {
+      if (desktopUpdate.value && desktopUpdate.value.status !== 'idle') {
+        updateRows.push({
+          id: 'desktopUpdateStatus',
+          kind: 'info',
+          label: updateLabel.value,
+          description: updateDesc.value || undefined,
+        })
+      }
+      updateRows.push({
+        id: 'desktopAutoUpdate',
+        kind: 'toggle',
+        label: t('about.autoUpdate'),
+        value: desktopUpdate.value?.autoUpdate ?? true,
+        disabled: !desktopUpdate.value || preferencePending.value || desktopUpdate.value.status === 'installing',
+      })
+      if (desktopUpdate.value?.status !== 'unavailable') {
+        updateRows.push({
+          id: 'desktopUpdateAction',
+          kind: 'action',
+          label: desktopUpdateActionLabel.value,
+          loading: desktopUpdateActionLoading.value,
+          disabled: !desktopUpdate.value || desktopUpdateActionDisabled.value,
+          icon: 'refresh',
+        })
+      }
+    }
+    else if (update.hasUpdate) {
+      updateRows.push({
+        id: 'viewRelease',
+        kind: 'action',
+        label: updateLabel.value,
+        description: updateDesc.value || undefined,
+        actionLabel: t('about.viewOnGitHub'),
+        url: update.releaseUrl,
+      })
+      if (update.releaseBody) {
+        updateRows.push({
+          id: 'releaseNotes',
+          kind: 'subpage',
+          label: t('about.whatsChanged'),
+          page: {
+            id: 'about.releaseNotes',
+            title: t('about.releaseNotes'),
+            sections: [
+              {
+                id: 'notesBodySection',
+                title: notesVersion.value ? t('about.newVersionTitle', { version: notesVersion.value }) : undefined,
+                rows: [
+                  {
+                    id: 'notesBody',
+                    kind: 'info',
+                    label: normalizeReleaseNotesMarkdown(notesBody.value),
+                    markdown: true,
+                  },
+                ],
+              },
+            ],
+          },
+        })
+      }
+    }
+    else {
+      updateRows.push({
+        id: 'checkForUpdates',
+        kind: 'action',
+        label: updateLabel.value,
+        description: updateDesc.value || undefined,
+        actionLabel: update.checking ? t('about.checking') : t('about.checkForUpdates'),
+        loading: update.checking,
+        icon: 'refresh',
+      })
+    }
+
+    const footerLines = [t('about.license'), commitHash.value].filter(Boolean).join('\n')
+
+    return {
+      id: 'about',
+      title: t('sidebar.about'),
+      footer: footerLines || undefined,
+      sections: [
+        {
+          id: 'aboutIdentity',
+          rows: [
+            {
+              id: 'identity',
+              kind: 'identity',
+              title: 'Memoh',
+              badge: displayVersion.value ? t('settings.versionTag', { version: displayVersion.value }) : undefined,
+              subtitle: t('about.tagline'),
+              description: t('about.description'),
+              avatarUrl: rasterizedLogoUrl.value,
+              avatarFallback: 'M',
+              avatarShape: 'rounded',
+              links: links.map(link => ({
+                id: link.labelKey.replace(/^about\./, ''),
+                label: t(link.labelKey),
+                url: link.href,
+                icon: linkIconKey(link.labelKey),
+              })),
+            },
+          ],
+        },
+        {
+          id: 'updates',
+          title: t('about.updatesSection'),
+          rows: updateRows,
+        },
+      ],
+    }
+  },
+  (event) => {
+    switch (event.rowId) {
+      case 'checkForUpdates':
+        void recheck()
+        break
+      case 'desktopAutoUpdate':
+        if (typeof event.booleanValue === 'boolean') {
+          void setAutoUpdate(event.booleanValue)
+        }
+        break
+      case 'desktopUpdateAction':
+        void runDesktopUpdateAction()
+        break
+    }
+  },
+)
 </script>
 
 <style scoped>

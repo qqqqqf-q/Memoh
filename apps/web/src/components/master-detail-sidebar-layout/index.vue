@@ -103,7 +103,10 @@
         >
           <!-- No title here: detail pages render their own PageShell headers,
                matching the settings shell's CONTENT bar. -->
-          <MobileBar class="border-b border-border">
+          <MobileBar
+            data-master-detail-mobile-bar
+            class="border-b border-border"
+          >
             <template #left>
               <MobileBarIconButton
                 :icon="ChevronLeft"

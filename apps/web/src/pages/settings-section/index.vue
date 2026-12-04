@@ -68,7 +68,7 @@
                 />
                 <section
                   data-settings-content-scroll
-                  class="flex-1 relative min-h-0 overflow-y-auto [scrollbar-gutter:stable]"
+                  class="flex-1 relative min-h-0 overflow-y-auto md:[scrollbar-gutter:stable]"
                 >
                   <router-view v-slot="{ Component }">
                     <KeepAlive>
@@ -94,10 +94,12 @@
                   @leave="onListLeave"
                 >
                   <div
-                    v-if="isMobile && isListView"
+                    v-if="isMobile && isListView && !iosNativeChrome"
+                    data-mobile-settings-list
                     class="absolute inset-0 z-(--z-panel) flex flex-col bg-background"
                   >
                     <MobileTopBar
+                      data-settings-list-bar
                       mode="list"
                       @back="onListBack"
                     />
@@ -130,10 +132,12 @@ import { useMacTrafficReserve } from '@/composables/useMacTrafficReserve'
 import { useIsMobile } from '@/composables/useIsMobile'
 import { backOr } from '@/composables/useBackOr'
 import { useNativeBack } from '@/shells/mobile/native-bridge'
+import { hasIosNativeChrome } from '@/shells/mobile/ios-native-chrome'
 import { useBackToChatRoute } from '@/composables/useBackToChat'
 
 const desktopShell = inject(DesktopShellKey, false)
 const isMobile = useIsMobile()
+const iosNativeChrome = hasIosNativeChrome()
 
 const route = useRoute()
 const router = useRouter()
@@ -274,6 +278,10 @@ const show = ref(true)
 let pendingNext: (() => void) | null = null
 
 onBeforeRouteLeave((_to, _from, next) => {
+  if (iosNativeChrome) {
+    next()
+    return
+  }
   show.value = false
   pendingNext = next
 })

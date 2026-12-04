@@ -1434,6 +1434,301 @@
     var(--safe-area-inset-left, env(safe-area-inset-left));
 }
 
+/* iOS Native Chrome integration:
+   1. Native UIKit RootContainerViewController owns the Mobile Home left drawer and
+      moves UINavigationBar + WKWebView together as one UIView subtree (zero IPC lag).
+      Web's MobileNavPage only surfaces full-screen when hosting Files / Schedule subviews.
+   2. `/settings` and `/settings/usage` render as genuine iOS 27 Native ViewControllers
+      pushed on UINavigationController while keeping Vue's reactive logic mounted behind
+      a hidden layer so Chat remains cleanly visible for interactive swipe-back.
+   3. Default the entire mobile native-chrome shell (`html`, `body`, `*`) to non-selectable
+      with no Safari callout (`拷贝/翻译/共享`), opting IN only editable text inputs and
+      actual chat message prose / code blocks. */
+html[data-ios-native-chrome],
+html[data-ios-native-chrome] body,
+html[data-ios-native-chrome] * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+html[data-ios-native-chrome] textarea,
+html[data-ios-native-chrome] input,
+html[data-ios-native-chrome] [contenteditable="true"],
+html[data-ios-native-chrome] [data-ios-allow-select],
+html[data-ios-native-chrome] [data-ios-allow-select] *:not(button):not(button *):not([data-button]):not([data-button] *) {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+html[data-ios-native-chrome] a[data-ios-bubble-menu],
+html[data-ios-native-chrome] a[data-ios-bubble-menu] * {
+  -webkit-touch-callout: default;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html[data-ios-native-chrome] a[data-ios-bubble-menu] {
+  display: block;
+  overflow: hidden;
+  text-decoration: none;
+  color: var(--chat-user-bubble-fg);
+}
+
+html[data-ios-native-chrome] a[data-ios-bubble-menu] .chat-user-text[data-expanded] {
+  max-height: min(50dvh, calc(100dvh - var(--ios-nav-bottom, 6.75rem) - 17rem));
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
+html[data-ios-native-chrome] [data-chat-scroll-area]:has(.chat-user-bubble-edit) > [data-slot="scroll-area-viewport"] > div > div {
+  padding-bottom: calc(var(--ios-keyboard-inset, 0px) + 96px) !important; /* ui-allow-px: inline edit keyboard clearance */
+}
+
+html[data-ios-native-chrome][data-ios-native-settings-cover] [data-settings-root-layer] {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+html[data-ios-native-chrome] [data-chat-mobile-bar],
+html[data-ios-native-chrome] [data-settings-content-bar],
+html[data-ios-native-chrome] [data-settings-list-bar],
+html[data-ios-native-chrome] [data-master-detail-mobile-bar],
+html[data-ios-native-chrome] [data-mobile-nav-page] [data-mobile-bar],
+html[data-ios-native-chrome] div:has(> [data-settings-detail-back]),
+html[data-ios-native-chrome] [data-settings-content-shell] .shrink-0 > .px-4.pb-3 > [data-settings-nav-item]:first-child {
+  display: none !important;
+}
+
+html[data-ios-native-chrome]:not([data-ios-bar-hidden]) [data-settings-content-shell] [data-slot="sidebar-wrapper"] > .relative > div:first-child {
+  padding-top: var(--ios-nav-bottom, env(safe-area-inset-top)) !important;
+}
+
+html[data-ios-native-chrome] [data-mobile-nav-page]:not([data-ios-subview-active]) {
+  display: none !important;
+}
+
+html[data-ios-native-chrome] [data-mobile-nav-page][data-ios-subview-active] {
+  z-index: var(--z-panel);
+  transform: none !important;
+  padding-top: var(--ios-nav-bottom, env(safe-area-inset-top)) !important;
+}
+
+html[data-ios-native-chrome]:not([data-ios-bar-hidden]) .safe-area-frame:not([data-mobile-nav-page]) {
+  padding-top: 0 !important;
+}
+
+html[data-ios-native-chrome] [data-settings-content-shell]:has(> [data-settings-content-bar]) > [data-settings-content-scroll] > :not([data-view-swap]),
+html[data-ios-native-chrome] [data-settings-content-shell]:has(> [data-settings-content-bar]) > [data-settings-content-scroll] > [data-view-swap] > * {
+  margin-top: 0 !important;
+}
+
+html[data-ios-native-chrome]:not([data-ios-bar-hidden]) [data-chat-scroll-area] > [data-slot="scroll-area-viewport"] > div > div,
+html[data-ios-native-chrome]:not([data-ios-bar-hidden]) [data-settings-content-scroll],
+html[data-ios-native-chrome]:not([data-ios-bar-hidden]) [data-mobile-settings-list] > :last-child,
+html[data-ios-native-chrome]:not([data-ios-bar-hidden]) [data-master-detail-mobile-bar] + section > div {
+  padding-top: calc(var(--ios-nav-bottom, env(safe-area-inset-top)) + 8px) !important; /* ui-allow-px: native UINavigationBar clearance */
+}
+
+/* On mobile settings sub-pages the top bar (either Web MobileTopBar or iOS native
+ * UINavigationBar) already carries the page title, so drop a bare duplicate H1
+ * inside PageShell while keeping headers that carry a description or actions. */
+/* Only hide bare duplicate H1 when the iOS native UINavigationBar already shows
+ * the page title; Web/Android MobileTopBar leaves content titles to PageShell. */
+@media (max-width: 767px) {
+  html[data-ios-native-chrome] [data-settings-content-scroll] [data-page-header-bare] {
+    display: none;
+  }
+}
+
+/* A mobile touch row's press feedback (replaces ad-hoc active:bg-* on pages).
+ * Where the platform ripple is installed it answers the press instead, from
+ * the point touched, and this fill stands down. */
+:root:not([data-mobile-feel]) [data-mobile-pressable]:not(:disabled):active {
+  background-color: var(--ui-pressed);
+}
+
+/* Appearance's phone form: grouped cards with a 1px hairline and inset row
+ * dividers. Sizes come from the --phone-* spec tokens in @felinic/ui; the menu
+ * its Selects open is the library's shared menu surface. */
+[data-cg-card] {
+  overflow: hidden;
+  border-radius: var(--phone-card-radius);
+  border: 1px solid var(--border);
+  background-color: var(--section-card);
+}
+[data-cg-row] {
+  position: relative;
+  min-height: var(--phone-row-min-height);
+  transition: background-color 100ms ease;
+}
+[data-cg-card] > [data-cg-row] + [data-cg-row]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  inset-inline: 1.125rem;
+  border-top: 1px solid var(--border);
+  pointer-events: none;
+}
+
+/* Seamless full-row Select trigger inside a card; chevron rotates 180deg when open. */
+[data-cg-select-trigger] {
+  position: relative;
+  overflow: hidden;
+  border: 0 !important;
+  box-shadow: none !important;
+  background-color: transparent !important;
+  border-radius: 0 !important;
+  height: auto !important;
+  min-height: var(--phone-row-min-height);
+}
+/* A pressed row's fill is translucent, so its own divider and the next row's
+ * would show through and under it; both hide for the press. */
+:root:not([data-mobile-feel]) [data-cg-card] > [data-cg-row][data-mobile-pressable]:active::before,
+:root:not([data-mobile-feel]) [data-cg-card] > [data-cg-row][data-mobile-pressable]:active + [data-cg-row]::before {
+  opacity: 0;
+}
+/* The whole row opens the menu, but only the chevron answers the press: a
+ * circle around it carries the feedback (the platform ripple plays inside it
+ * through data-press-surface; without the ripple it fills on press). The
+ * library's own chevron is replaced by this one. */
+[data-cg-select-trigger] > svg {
+  display: none;
+}
+[data-cg-select-chevron] {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  margin-inline-end: -0.5rem;
+  border-radius: 9999px;
+  transition: background-color 100ms ease;
+}
+:root:not([data-mobile-feel]) [data-cg-select-trigger]:active [data-cg-select-chevron] {
+  background-color: var(--ui-hover);
+}
+[data-cg-select-chevron] > svg {
+  width: 1rem;
+  height: 1rem;
+  opacity: 0.65;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-cg-select-trigger][data-state="open"] [data-cg-select-chevron] > svg {
+  transform: rotate(180deg);
+}
+
+/* The trigger here is the whole settings row, so the library's "menu at least
+ * as wide as its trigger" rule would stretch every menu to the full row. The
+ * menu sizes to its options instead, from the min-width its call site sets. */
+[data-cg-select-content] [data-reka-select-viewport] {
+  min-width: 0 !important;
+}
+/* Mobile switch. The thumb is 22px at rest and stretches to 26px while a finger
+ * holds it, growing toward the track's center.
+ * - Position and size are both layout properties (left, width) on one timing,
+ *   so the edge that stays anchored cannot drift between frames the way a
+ *   compositor translate paired with a main-thread width did.
+ * - The stretch follows data-pressed (set by the page for a real press), not
+ *   :active, and waits 90ms: a tap only slides the thumb, a hold stretches it. */
+[data-cg-switch] {
+  position: relative;
+  display: inline-block;
+  width: 3rem;
+  height: 1.75rem;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background-color: var(--switch-off);
+  transition: background-color var(--phone-switch-duration) cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-cg-switch][data-state="checked"] {
+  background-color: var(--accent-blue-fill);
+}
+[data-cg-switch] [data-cg-switch-thumb] {
+  position: absolute;
+  top: 0.1875rem;
+  left: 0.1875rem;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: 9999px;
+  background-color: var(--switch-thumb);
+  box-shadow: var(--shadow-thumb);
+  transition:
+    left var(--phone-switch-duration) cubic-bezier(0.22, 1, 0.36, 1),
+    width var(--phone-switch-duration) cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-cg-switch][data-state="checked"] [data-cg-switch-thumb] {
+  left: 1.4375rem;
+}
+[data-cg-switch][data-pressed]:not(:disabled) [data-cg-switch-thumb] {
+  width: 1.625rem;
+  transition-delay: 90ms;
+}
+[data-cg-switch][data-pressed][data-state="checked"]:not(:disabled) [data-cg-switch-thumb] {
+  left: 1.1875rem;
+}
+
+[data-cg-slider] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 1.75rem;
+  background: transparent;
+  cursor: pointer;
+}
+[data-cg-slider]::-webkit-slider-runnable-track {
+  height: 0.25rem;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    var(--foreground) 0%,
+    var(--foreground) var(--slider-pct, 50%),
+    var(--border) var(--slider-pct, 50%),
+    var(--border) 100%
+  );
+}
+[data-cg-slider]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-top: -0.5rem;
+  border-radius: 9999px;
+  background-color: var(--card);
+  border: 1.5px solid var(--foreground);
+  box-shadow: var(--shadow-thumb);
+  transition: transform 140ms ease;
+}
+[data-cg-slider]:active::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+
+/* iOS native composer: the input row is a native Liquid Glass bar pinned to
+ * the keyboard. The web dock keeps only what stacks above it (attachments,
+ * skill pills, follow-up queue, slash list, ask_user, approvals) and docks
+ * flush on top of that bar at --ios-composer-bottom-offset, in welcome and
+ * docked states alike. */
+html[data-ios-native-chrome] [data-ios-native-composer] .ios-native-composer-dock {
+  position: absolute;
+  inset-inline: 0;
+  bottom: var(--ios-composer-bottom-offset, 0px); /* ui-allow-px: native composer occlusion */
+}
+html[data-ios-native-chrome] [data-ios-native-composer] .ios-native-composer-shell {
+  min-height: 0;
+  margin-bottom: --spacing(2);
+}
+html[data-ios-native-chrome] [data-ios-native-composer] .ios-native-composer-shell > textarea,
+html[data-ios-native-chrome] [data-ios-native-composer] .ios-native-composer-shell > [data-composer-preview] {
+  display: none;
+}
+html[data-ios-native-chrome] [data-ios-native-composer] .ios-native-composer-shell:not(:has(> :not(textarea, [data-composer-preview]))) {
+  display: none;
+}
+
 /* Provider forms share compact, divider-free rows while their controls stack.
    Scope this to configuration cards so model lists keep their row separators. */
 @utility provider-configuration {

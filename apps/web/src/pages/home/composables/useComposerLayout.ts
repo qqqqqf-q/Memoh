@@ -1,4 +1,5 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
+import { focusIosNativeComposer, hasIosNativeChrome } from '@/shells/mobile/ios-chat-extensions'
 
 // Composer layout: element refs, textarea focus, and the width clamp for the
 // model trigger. Pure measurement of the input surface, independent of chat state.
@@ -30,6 +31,11 @@ export function useComposerLayout() {
   const composerInnerWidth = ref(0)
 
   function focusTextarea() {
+    // iOS: the native Liquid Glass bar owns the input; focus goes there.
+    if (hasIosNativeChrome()) {
+      focusIosNativeComposer()
+      return
+    }
     textareaEl.value?.focus()
   }
 

@@ -35,39 +35,27 @@
  *   material — Material 3 baseline color scheme (purple seed, close to the
  *              Memoh brand hue) and M3 component geometry. */
 
+/* ── Press feedback: Material Web's ripple (press-feel.ts) ─────────────────
+ * <md-ripple> fills its parent, so the parent has to position it. The rule
+ * sits in the lowest layer: any position a host already has, from a utility or
+ * its own styles, wins, and only an unpositioned host becomes relative. It is
+ * not width-scoped because a ripple stays attached once given. */
+@layer base {
+  [data-ripple-host] {
+    position: relative;
+  }
+}
+/* The wave takes the pressed control's own text color, at the library's
+ * default pressed opacity. Its hover layer is off: hover belongs to the
+ * component library's own styles. */
+md-ripple {
+  --md-ripple-pressed-color: currentColor;
+  --md-ripple-hover-opacity: 0;
+}
+
 @media (width < 48rem) {
-  /* ── Shared: press-feel layers (press-feel.ts) ─────────────────────────── */
-  :root {
-    --mdir-cell-highlight: #d1d1d6;
-  }
-  :root.dark {
-    --mdir-cell-highlight: #3a3a3c;
-  }
-
-  /* border-radius is set per press from the target (press-feel.ts). */
-  [data-press-layer] {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-    pointer-events: none;
-  }
-  [data-press-ripple] {
-    position: absolute;
-    border-radius: 9999px;
-    background-color: currentColor;
-    opacity: 0;
-  }
-  /* Under the row content, like a table cell's selected background. Ordered
-     only against the row's own children: press-feel.ts isolates the row for
-     the duration of the press. ui-allow-z */
-  [data-press-layer][data-press-highlight] {
-    z-index: -1;
-    opacity: 0;
-    background-color: var(--mdir-cell-highlight);
-  }
-
-  /* A platform feel replaces the library's press chrome rather than stacking
-     on it: no press-scale, no pressed fill on ghost buttons or session rows.
+  /* The ripple replaces the library's press chrome rather than stacking on
+     it: no press-scale, no pressed fill on ghost buttons or session rows.
      Session rows also lose their :hover fill here — it is not gated on
      (hover: hover), so on touch it stays painted after the finger lifts. */
   :root[data-mobile-feel] [data-button]:active::before {
@@ -303,11 +291,8 @@
     background-color: var(--background);
   }
 
-  /* Grouped cards separate from the low page surface by fill alone, so the
-     light-mode structural edge is dropped. */
-  :root[data-mobile-platform] [data-settings-content-shell] :is([data-settings-section-card], [data-slot="action-card"], [data-slot="surface-card"]) {
-    border-color: transparent;
-  }
+  /* Settings cards keep Memoh's own 1px light-mode hairline and unified card
+     radius instead of dropping strokes or switching to Material segmented tiles. */
 
   /* The mobile settings list (the desktop settings sidebar hosted full-width)
      becomes grouped cards: each sidebar menu is one group. */
@@ -395,9 +380,8 @@
     font-size: 1.0625rem;
     font-weight: 600;
   }
-  /* Inset grouped lists: 26pt continuous corners, so a one-row group is a
-     capsule. */
-  :root[data-mobile-platform="ios"] [data-settings-section-card],
+  /* Inset grouped sidebar list keeps its rounded shell; settings section cards
+     use the unified mobile card radius from SettingsSection. */
   :root[data-mobile-platform="ios"] [data-settings-content-shell] [data-sidebar="menu"] {
     border-radius: 1.625rem;
   }
@@ -492,31 +476,8 @@
     font-weight: 400;
   }
 
-  /* Segmented setting groups: each row becomes its own tile, 2px apart,
-     large outer corners on the group, small inner corners between rows, no
-     divider lines. The footer's inset hairline is dropped for the same
-     reason. */
-  :root[data-mobile-platform="material"] [data-settings-section-card] {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    border-width: 0;
-    border-radius: 1.25rem;
-    background-color: transparent;
-  }
-  :root[data-mobile-palette="material"] [data-settings-section-card] {
-    border-radius: 1.5rem;
-  }
-  :root[data-mobile-platform="material"] [data-settings-section-card] > * {
-    margin-inline: 0;
-    padding-inline: 1rem;
-    border-bottom-width: 0;
-    border-radius: 0.25rem;
-    background-color: var(--section-card);
-  }
-  :root[data-mobile-platform="material"] [data-settings-section-card] > [aria-hidden="true"] {
-    display: none;
-  }
+  /* Sidebar menu list keeps its mobile spacing; settings section cards stay on
+     Memoh's unified card + hairline language (no Material segmented tiles). */
   :root[data-mobile-platform="material"] [data-settings-content-shell] [data-sidebar="menu"] {
     gap: 2px;
     border-radius: 1.25rem;

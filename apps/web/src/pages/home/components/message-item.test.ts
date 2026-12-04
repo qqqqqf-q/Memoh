@@ -106,4 +106,50 @@ describe('message-item edit', () => {
       window.removeEventListener('keydown', dispatch)
     }
   })
+
+  it('renders a non-navigating semantic bubble link and handles native Copy/Edit actions on iOS Native Chrome', async () => {
+    const postMessage = vi.fn()
+    const win = window as unknown as {
+      webkit?: { messageHandlers?: { memohChrome?: { postMessage: typeof postMessage } } }
+    }
+    win.webkit = { messageHandlers: { memohChrome: { postMessage } } }
+    try {
+      const { dispatchIosBubbleMenuAction } = await import('@/shells/mobile/ios-chat-extensions')
+      const editMessage = vi.fn()
+      const MessageItem = (await import('./message-item.vue')).default
+      root = document.createElement('div')
+      document.body.append(root)
+      app = createApp(MessageItem, {
+        message: { id: 'msg-native-1', turnId: 'turn-native-1', role: 'user', text: 'Native bubble prompt', attachments: [], messages: [], timestamp: new Date() },
+        canEditLatestUser: true,
+        isScrolling: false,
+        onEditMessage: editMessage,
+      })
+      app.config.globalProperties.$t = (key: string) => key
+      app.mount(root)
+      await nextTick()
+
+      const anchor = root.querySelector<HTMLAnchorElement>('a[data-ios-bubble-menu]')
+      expect(anchor).not.toBeNull()
+      expect(anchor!.getAttribute('href')).toContain('memoh-msg://bubble?')
+      expect(anchor!.getAttribute('href')).toContain('id=msg-native-1')
+      expect(anchor!.getAttribute('href')).toContain('canEdit=1')
+
+      const clickEvent = new MouseEvent('click', { bubbles: true, cancelable: true })
+      anchor!.dispatchEvent(clickEvent)
+      expect(clickEvent.defaultPrevented).toBe(true)
+
+      dispatchIosBubbleMenuAction('msg-native-1', 'copy')
+      await nextTick()
+      expect(postMessage).toHaveBeenCalledWith({ type: 'copyText', text: 'Native bubble prompt' })
+
+      dispatchIosBubbleMenuAction('msg-native-1', 'edit')
+      await nextTick()
+      const textarea = root.querySelector<HTMLTextAreaElement>('textarea')
+      expect(textarea).not.toBeNull()
+      expect(textarea!.value).toBe('Native bubble prompt')
+    } finally {
+      delete win.webkit
+    }
+  })
 })

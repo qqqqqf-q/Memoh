@@ -1,24 +1,39 @@
-// Platform press feedback for the mobile shell, applied by one delegated
-// listener so no component carries platform branches.
+// Press feedback for the mobile shell: Material Web's ripple (<md-ripple> from
+// @material/web), put on whatever the user presses.
 //
-// The rule both feels follow: feedback fills exactly the shape the user sees
-// as the control. A ripple or highlight therefore lives in a layer that
-// inherits the pressed element's border-radius and clips to it; it never paints
-// a rectangle the eye cannot attribute to a visible shape.
+// The ripple is the library's, unmodified: its surface, its press state machine
+// (the touch delay that tells a tap from a scroll, the minimum press time,
+// cancel) and its wave animation. This module only decides where a ripple goes.
 //
-//   ripple — Android / Compose. Timing matches Compose's RippleAnimation: the
-//            wave fades in over 75ms to 10% of the content color while it grows
-//            for 225ms (FastOutSlowIn) from 0.3 × the longer side to half the
-//            diagonal + 10, its center drifting linearly from the touch point to
-//            the element center; it fades out over 150ms once the grow has
-//            finished AND the finger is up.
-//   ios    — UIKit. A full-width row (table cell) shows a solid highlight fill
-//            and fades it out on release; anything narrower (bar buttons, icon
-//            buttons, chips) dims its content instead, the way UIButton does.
+//   - A press belongs to the nearest press surface (PRESSABLE), unless that is
+//     a control whose own motion is its feedback (SELF_ANIMATED). The first
+//     press gives the surface a ripple, and the ripple stays. <md-ripple> is a
+//     persistent child that listens on its parent, so nothing is created or
+//     restored per press.
+//   - A surface may answer on one part of itself ([data-press-surface]): a
+//     settings row that opens a menu answers on its trailing chevron only. That
+//     ripple is not bound to the pointer; it is given the surface's click,
+//     which <md-ripple> plays from its center, as it plays a keyboard
+//     activation.
+//   - A press on something nested in a surface that answers for itself — an
+//     inner surface, a switch, an opted-out region ([data-press-none]) — must
+//     not ripple the outer surface. Its ripple would still hear the bubbling
+//     pointer events, so it is disabled for that press. This is also what keeps
+//     it from sticking: <md-ripple> ends a press on the click, and an inner
+//     control that stops its click from bubbling would leave the outer ripple
+//     pressed.
 //
-// The library's own press chrome (press-scale, pressed fills) is switched off
-// for these feels in mobile-directions.css so the two never stack.
-import { feel, type PressFeel } from './state'
+// This is the dev-only way to try the ripple on the whole app without touching
+// components. Attaching to arbitrary elements costs what a component rendering
+// its own <md-ripple> would not:
+//   - the host becomes position: relative when nothing else positions it
+//     (mobile-directions.css), which re-anchors absolutely positioned children
+//     that were anchored further up;
+//   - the ripple is a first child the host's template does not know about. A
+//     host whose content is re-rendered as text loses it and gets a new one on
+//     its next press.
+import '@material/web/ripple/ripple.js'
+import type { MdRipple } from '@material/web/ripple/ripple.js'
 
 const PRESSABLE = [
   'button',
@@ -31,184 +46,89 @@ const PRESSABLE = [
   '[role="tab"]',
   '[role="radio"]',
   '[role="checkbox"]',
+  // Rows that are not buttons (a settings row toggling its switch on click).
+  '[data-mobile-pressable]',
 ].join(', ')
 
-// Controls that already animate their own state, and text entry.
-const EXCLUDED = '[role="switch"], [data-slot="switch"], [data-press-none], input, textarea, select, [contenteditable="true"]'
+// Controls whose own motion is their feedback, and text entry. A segmented
+// control's sliding thumb answers the press; a ripple on the segment painted
+// over the thumb and left the newly selected segment gray.
+const SELF_ANIMATED = '[role="switch"], [data-slot="switch"], [data-segment-item], input, textarea, select, [contenteditable="true"]'
 
+const OPT_OUT = '[data-press-none]'
+const PART = '[data-press-surface]'
 const MOBILE_QUERY = '(width < 48rem)'
 
-const RIPPLE_ALPHA = 0.1
-const RIPPLE_FADE_IN_MS = 75
-const RIPPLE_GROW_MS = 225
-const RIPPLE_FADE_OUT_MS = 150
-const RIPPLE_EXTRA_RADIUS = 10
-const FAST_OUT_SLOW_IN = 'cubic-bezier(0.4, 0, 0.2, 1)'
+// Surface → its ripple. The ripple sits in the surface, or in its part.
+const ripples = new WeakMap<Element, MdRipple>()
+// Outer ripples disabled for the press in progress.
+let muted: MdRipple[] = []
 
-// A UIKit cell highlights when a touch rests briefly, so a scroll that starts
-// on a row does not flash it; a quick tap still flashes on release.
-const IOS_HIGHLIGHT_DELAY_MS = 80
-const IOS_HIGHLIGHT_FADE_MS = 300
-const IOS_DIM_OPACITY = 0.35
-const IOS_DIM_RELEASE_MS = 200
-// Wider than this share of the viewport reads as a row rather than a button.
-const IOS_ROW_WIDTH_RATIO = 0.6
-
-interface ActivePress {
-  release: () => void
+function findSurface(target: EventTarget | null): HTMLElement | null {
+  if (!(target instanceof Element) || target.closest(OPT_OUT)) return null
+  const surface = target.closest<HTMLElement>(`${PRESSABLE}, ${SELF_ANIMATED}`)
+  if (!surface || surface.matches(SELF_ANIMATED)) return null
+  if (surface.matches(':disabled, [aria-disabled="true"], [data-disabled]')) return null
+  return surface
 }
 
-let active: ActivePress | null = null
-
-function findTarget(event: PointerEvent): HTMLElement | null {
-  if (!(event.target instanceof Element)) return null
-  const target = event.target.closest<HTMLElement>(PRESSABLE)
-  if (!target || target.matches(EXCLUDED) || target.closest(EXCLUDED)) return null
-  if (target.matches(':disabled, [aria-disabled="true"], [data-disabled]')) return null
-  return target
-}
-
-// The feedback layer: absolutely positioned over the target, clipped to its
-// rounded shape, ignoring pointer events. For the duration of the press only, a
-// static target is made relative and every target is isolated, so the iOS
-// highlight (z-index -1, under the row's content like a cell's selected
-// background) stays inside the row instead of sinking behind an ancestor card.
-function attachLayer(target: HTMLElement) {
-  const restorePosition = getComputedStyle(target).position === 'static'
-  if (restorePosition) target.style.position = 'relative'
-  const previousIsolation = target.style.isolation
-  target.style.isolation = 'isolate'
-  const layer = document.createElement('span')
-  layer.dataset.pressLayer = ''
-  // Copy the target's corners clamped to half its shorter side. Inheriting a
-  // fully-rounded control's radius (calc(infinity), ~3.4e7px) makes Chrome
-  // drop the rounded overflow clip and paint nothing at all.
-  const style = getComputedStyle(target)
-  const rect = target.getBoundingClientRect()
+// <md-ripple> inherits its host's corners. A fully rounded control's radius
+// (calc(infinity), about 3.4e7px) makes Chrome drop the rounded clip and paint
+// nothing, so the corners are copied, clamped to half the shorter side.
+function shapeLike(ripple: MdRipple, host: HTMLElement) {
+  const style = getComputedStyle(host)
+  const rect = host.getBoundingClientRect()
   const maxRadius = Math.min(rect.width, rect.height) / 2
-  layer.style.borderRadius = [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius]
+  ripple.style.borderRadius = [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius]
     .map(radius => `${Math.min(Number.parseFloat(radius) || 0, maxRadius)}px`)
     .join(' ')
-  target.append(layer)
-  return () => {
-    layer.remove()
-    target.style.isolation = previousIsolation
-    if (restorePosition) target.style.position = ''
-  }
 }
 
-function startRipple(target: HTMLElement, event: PointerEvent): ActivePress {
-  const rect = target.getBoundingClientRect()
-  const detach = attachLayer(target)
-  const layer = target.lastElementChild as HTMLElement
-  const wave = document.createElement('span')
-  wave.dataset.pressRipple = ''
-  layer.append(wave)
-
-  const targetRadius = Math.hypot(rect.width, rect.height) / 2 + RIPPLE_EXTRA_RADIUS
-  const startRadius = Math.max(rect.width, rect.height) * 0.3
-  const centerX = rect.width / 2
-  const centerY = rect.height / 2
-  const pressX = event.clientX - rect.left
-  const pressY = event.clientY - rect.top
-  wave.style.width = `${targetRadius * 2}px`
-  wave.style.height = `${targetRadius * 2}px`
-  wave.style.left = `${centerX - targetRadius}px`
-  wave.style.top = `${centerY - targetRadius}px`
-
-  const fadeIn = wave.animate(
-    [{ opacity: 0 }, { opacity: RIPPLE_ALPHA }],
-    { duration: RIPPLE_FADE_IN_MS, easing: 'linear', fill: 'forwards' },
-  )
-  const grow = wave.animate(
-    [{ scale: `${startRadius / targetRadius}` }, { scale: '1' }],
-    { duration: RIPPLE_GROW_MS, easing: FAST_OUT_SLOW_IN, fill: 'forwards' },
-  )
-  wave.animate(
-    [{ translate: `${pressX - centerX}px ${pressY - centerY}px` }, { translate: '0px 0px' }],
-    { duration: RIPPLE_GROW_MS, easing: 'linear', fill: 'forwards' },
-  )
-
-  return {
-    release() {
-      void Promise.all([fadeIn.finished, grow.finished]).catch(() => {}).then(() => {
-        const fadeOut = wave.animate(
-          [{ opacity: RIPPLE_ALPHA }, { opacity: 0 }],
-          { duration: RIPPLE_FADE_OUT_MS, easing: 'linear', fill: 'forwards' },
-        )
-        void fadeOut.finished.catch(() => {}).then(detach)
-      })
-    },
+function ensureRipple(surface: HTMLElement): MdRipple {
+  const part = surface.querySelector<HTMLElement>(PART)
+  const host = part ?? surface
+  let ripple = ripples.get(surface)
+  if (ripple?.parentElement !== host) {
+    if (ripple) surface.removeEventListener('click', ripple)
+    ripple = document.createElement('md-ripple')
+    if (part) {
+      // Unbound from pointer positions: only the surface's click reaches it.
+      ripple.detach()
+      surface.addEventListener('click', ripple)
+    }
+    host.dataset.rippleHost = ''
+    host.prepend(ripple)
+    ripples.set(surface, ripple)
   }
-}
-
-function startIosHighlight(target: HTMLElement): ActivePress {
-  const detach = attachLayer(target)
-  const layer = target.lastElementChild as HTMLElement
-  layer.dataset.pressHighlight = ''
-  let shown = false
-  const show = () => {
-    shown = true
-    layer.style.opacity = '1'
-  }
-  const timer = window.setTimeout(show, IOS_HIGHLIGHT_DELAY_MS)
-  return {
-    release() {
-      window.clearTimeout(timer)
-      if (!shown) show()
-      const fadeOut = layer.animate(
-        [{ opacity: 1 }, { opacity: 0 }],
-        { duration: IOS_HIGHLIGHT_FADE_MS, easing: 'ease-out', fill: 'forwards' },
-      )
-      void fadeOut.finished.catch(() => {}).then(detach)
-    },
-  }
-}
-
-function startIosDim(target: HTMLElement): ActivePress {
-  const dim = target.animate(
-    [{ opacity: IOS_DIM_OPACITY }],
-    { duration: 0, fill: 'forwards' },
-  )
-  return {
-    release() {
-      dim.cancel()
-      target.animate(
-        [{ opacity: IOS_DIM_OPACITY }, { opacity: 1 }],
-        { duration: IOS_DIM_RELEASE_MS, easing: 'ease-out' },
-      )
-    },
-  }
-}
-
-function startPress(mode: PressFeel, target: HTMLElement, event: PointerEvent): ActivePress | null {
-  if (mode === 'ripple') return startRipple(target, event)
-  if (mode === 'ios') {
-    const isRow = target.getBoundingClientRect().width >= window.innerWidth * IOS_ROW_WIDTH_RATIO
-    return isRow ? startIosHighlight(target) : startIosDim(target)
-  }
-  return null
-}
-
-function releaseActive() {
-  active?.release()
-  active = null
+  shapeLike(ripple, host)
+  return ripple
 }
 
 export function installPressFeel() {
   const mobile = window.matchMedia(MOBILE_QUERY)
+  // mobile-directions.css turns the library's own press chrome off under this
+  // attribute, so the two never stack.
+  document.documentElement.dataset.mobileFeel = 'ripple'
+
+  // Capture phase: the ripple is in place, listening on its surface, before the
+  // same event reaches it.
   document.addEventListener('pointerdown', (event) => {
-    if (feel.value === 'baseline' || !mobile.matches || !event.isPrimary || event.button !== 0) return
-    const target = findTarget(event)
-    if (!target) return
-    releaseActive()
-    active = startPress(feel.value, target, event)
+    for (const ripple of muted) ripple.disabled = false
+    muted = []
+    if (!mobile.matches || !event.isPrimary) return
+    const surface = findSurface(event.target)
+    const own = surface ? ensureRipple(surface) : null
+    for (let el = event.target instanceof Element ? event.target : null; el; el = el.parentElement) {
+      const ripple = ripples.get(el)
+      if (!ripple || ripple === own) continue
+      ripple.disabled = true
+      muted.push(ripple)
+    }
   }, { capture: true, passive: true })
-  // pointercancel covers a touch that turns into a scroll: the press is
-  // abandoned and the feedback retracts, as both platforms do.
-  for (const type of ['pointerup', 'pointercancel'] as const) {
-    document.addEventListener(type, (event) => {
-      if (event.isPrimary) releaseActive()
-    }, { capture: true, passive: true })
-  }
+
+  // Ripples stay attached once given, so at desktop width they are switched off
+  // rather than left answering the mouse.
+  mobile.addEventListener('change', () => {
+    for (const ripple of document.querySelectorAll('md-ripple')) ripple.disabled = !mobile.matches
+  })
 }

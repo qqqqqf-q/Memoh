@@ -124,7 +124,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onActivated, onMounted, reactive, ref } from 'vue'
 import { useQuery } from '@pinia/colada'
 import { useRouter } from 'vue-router'
 import { ConfirmPopover, PageShell, SettingsRow, SettingsSection, toast, useClipboard } from '@felinic/ui'
@@ -137,11 +137,20 @@ import ModelSelect from '@/pages/bots/components/model-select.vue'
 import ProfileIdentity from './components/profile-identity.vue'
 import PasswordSection from './components/password-section.vue'
 import ConnectedAccountsSection from './components/connected-accounts-section.vue'
+import { provideConnectedAccounts } from './use-connected-accounts'
 
 import { getModels, getProviders, getUsersMe, putUsersMe, putUsersMePassword } from '@memohai/sdk'
 import type { AccountsAccount, AccountsUpdateProfileRequest, AccountsUpdatePasswordRequest } from '@memohai/sdk'
+import {
+  resolveMobileAssetUrl,
+  useMobilePageSchema,
+  type MobileRowSchema,
+  type MobileSectionSchema,
+} from '@/shells/mobile/schema-page'
 import { useUserStore } from '@/store/user'
 import { resolveApiErrorMessage } from '@/utils/api-error'
+import { channelTypeDisplayName } from '@/utils/channel-type-label'
+import { timezoneOptions } from '@/utils/timezones'
 import { useAvatarInitials } from '@/composables/useAvatarInitials'
 
 type UserAccount = AccountsAccount
@@ -194,7 +203,10 @@ const profileForm = reactive({
 })
 
 const passwordDialogOpen = ref(false)
+const passwordSheetError = ref('')
+const passwordCloseSignal = ref(0)
 const copiedId = ref(false)
+const connectedAccounts = provideConnectedAccounts()
 
 async function copyToClipboard(text: string) {
   const ok = await copyText(text)
@@ -215,6 +227,12 @@ const avatarFallback = useAvatarInitials(() => displayTitle.value, 'U')
 
 onMounted(() => {
   void loadPageData()
+})
+
+onActivated(() => {
+  if (!loadingInitial.value) {
+    void loadMyAccount().catch(() => {})
+  }
 })
 
 async function loadPageData() {
@@ -340,7 +358,9 @@ async function autoSaveProfile() {
 async function onSubmitPassword(payload: { currentPassword: string, newPassword: string }) {
   const currentPassword = payload.currentPassword.trim()
   const newPassword = payload.newPassword.trim()
+  passwordSheetError.value = ''
   if (!currentPassword || !newPassword) {
+    passwordSheetError.value = t('settings.passwordRequired')
     toast.error(t('settings.passwordRequired'))
     return
   }
@@ -352,9 +372,12 @@ async function onSubmitPassword(payload: { currentPassword: string, newPassword:
     }
     await putUsersMePassword({ body, throwOnError: true })
     passwordDialogOpen.value = false
+    passwordCloseSignal.value += 1
     toast.success(t('settings.passwordUpdated'))
   } catch (error) {
-    toast.error(resolveApiErrorMessage(error, t('settings.passwordUpdateFailed'), { prefixFallback: true }))
+    const msg = resolveApiErrorMessage(error, t('settings.passwordUpdateFailed'), { prefixFallback: true })
+    passwordSheetError.value = msg
+    toast.error(msg)
   } finally {
     savingPassword.value = false
   }
@@ -364,4 +387,335 @@ function onLogout() {
   exitLogin()
   void router.replace({ name: 'Login' })
 }
+
+const providerNameById = computed(() => {
+  const map = new Map<string, string>()
+  for (const p of providers.value) {
+    if (p.id) map.set(p.id, p.name || p.id)
+  }
+  return map
+})
+
+const mobileTimezoneOptions = computed(() =>
+  timezoneOptions.map(tz => ({
+    value: tz.value,
+    label: tz.label,
+    subtitle: tz.description || undefined,
+    keywords: tz.description ? [tz.description] : undefined,
+  })),
+)
+
+const mobileTitleModelOptions = computed(() => {
+  const chatModels = models.value
+    .filter(m => m.type === 'chat')
+    .map((m) => {
+      const val = m.id || m.model_id || ''
+      const provName = providerNameById.value.get(m.provider_id ?? '') || m.provider_id || undefined
+      return {
+        value: val,
+        label: m.name || m.model_id || val,
+        subtitle: provName,
+        group: provName,
+        keywords: [m.model_id ?? '', m.name ?? ''].filter(Boolean),
+      }
+    })
+    .filter(opt => opt.value !== '')
+
+  return [
+    {
+      value: '',
+      label: t('settings.titleModelPlaceholder'),
+    },
+    ...chatModels,
+  ]
+})
+
+useMobilePageSchema(
+  'profile',
+  () => {
+    const isColdLoading = loadingInitial.value && !account.value
+    if (isColdLoading) {
+      return {
+        id: 'profile',
+        title: t('sidebar.profile'),
+        loading: true,
+        sections: [],
+      }
+    }
+
+    const connectedRows: MobileRowSchema[] = []
+    if (!connectedAccounts.checkingImBot.value && !connectedAccounts.hasLinkableImBot.value) {
+      connectedRows.push({
+        id: 'connectedAccounts.goToBots',
+        kind: 'action',
+        label: t('settings.connectedAccounts.noImBotTitle'),
+        description: t('settings.connectedAccounts.noImBotHint'),
+        actionLabel: t('settings.connectedAccounts.goToBots'),
+      })
+    }
+    else {
+      for (const binding of connectedAccounts.bindings.value) {
+        const identityId = binding.channel_identity_id || binding.id || ''
+        if (!identityId) continue
+        const label = connectedAccounts.bindingLabel(binding)
+        connectedRows.push({
+          id: `connectedAccount:${identityId}`,
+          kind: 'action',
+          label,
+          description: binding.channel_type ? channelTypeDisplayName(t, binding.channel_type) : undefined,
+          avatarUrl: resolveMobileAssetUrl(binding.channel_identity_avatar_url),
+          avatarFallback: label.slice(0, 2).toUpperCase() || 'IM',
+          actionLabel: t('settings.connectedAccounts.disconnect'),
+          destructiveAction: true,
+          disabled: connectedAccounts.isRowBusy(binding),
+          confirm: {
+            title: t('settings.connectedAccounts.disconnect'),
+            message: t('settings.connectedAccounts.disconnectConfirm'),
+            confirmLabel: t('settings.connectedAccounts.disconnect'),
+            cancelLabel: t('common.cancel'),
+          },
+        })
+      }
+
+      connectedRows.push({
+        id: 'connectedAccounts.issue',
+        kind: 'action',
+        label: connectedAccounts.bindings.value.length === 0
+          ? t('settings.connectedAccounts.empty')
+          : t('settings.connectedAccounts.linkAnother'),
+        actionLabel: t('settings.connectedAccounts.connect'),
+        loading: connectedAccounts.issuing.value,
+      })
+
+      if (connectedAccounts.activeCode.value) {
+        const cmd = `/link ${connectedAccounts.activeCode.value}`
+        connectedRows.push({
+          id: 'connectedAccounts.code',
+          kind: 'copy',
+          label: connectedAccounts.expired.value
+            ? t('settings.connectedAccounts.expired')
+            : t('settings.connectedAccounts.expiresIn', { time: connectedAccounts.remainingLabel.value }),
+          description: t('settings.connectedAccounts.codeInstruction'),
+          value: cmd,
+          copyValue: cmd,
+          monospace: true,
+          copiedLabel: t('settings.connectedAccounts.copied'),
+        })
+      }
+    }
+
+    const sessionRows: MobileRowSchema[] = [
+      {
+        id: 'userId',
+        kind: 'copy',
+        label: t('settings.userID'),
+        value: displayUserID.value,
+        copyValue: displayUserID.value,
+        monospace: true,
+        copiedLabel: t('common.copied'),
+      },
+    ]
+    if (canSignOut) {
+      sessionRows.push({
+        id: 'logout',
+        kind: 'destructive',
+        label: t('auth.logout'),
+        confirm: {
+          title: t('auth.logout'),
+          message: t('auth.logoutConfirm'),
+          confirmLabel: t('auth.logout'),
+          cancelLabel: t('common.cancel'),
+        },
+      })
+    }
+
+    const sections: MobileSectionSchema[] = [
+      {
+        id: 'identitySection',
+        rows: [
+          {
+            id: 'identity',
+            kind: 'identity',
+            title: displayTitle.value,
+            subtitle: displayUsername.value ? `@${displayUsername.value}` : undefined,
+            avatarUrl: resolveMobileAssetUrl(profileForm.avatar_url),
+            avatarFallback: avatarFallback.value,
+            avatarShape: 'circle',
+            editAction: {
+              actionId: 'editDisplayName',
+              title: t('settings.displayName'),
+              value: profileForm.display_name,
+              placeholder: displayUsername.value,
+              cancelLabel: t('common.cancel'),
+              confirmLabel: t('common.save'),
+            },
+            secondaryEditAction: {
+              actionId: 'editAvatarUrl',
+              title: t('settings.avatarUrl'),
+              value: profileForm.avatar_url,
+              placeholder: 'https://...',
+              cancelLabel: t('common.cancel'),
+              confirmLabel: t('common.save'),
+            },
+          },
+        ],
+      },
+      {
+        id: 'accountPreferences',
+        title: t('settings.accountSection'),
+        rows: [
+          {
+            id: 'timezone',
+            kind: 'select',
+            label: t('settings.timezone'),
+            value: profileForm.timezone || 'UTC',
+            placeholder: t('settings.timezonePlaceholder'),
+            searchPlaceholder: t('common.searchTimezone'),
+            emptyText: t('common.noTimezoneFound'),
+            options: mobileTimezoneOptions.value,
+          },
+          {
+            id: 'titleModel',
+            kind: 'select',
+            label: t('settings.titleModel'),
+            description: t('settings.titleModelDescription'),
+            value: profileForm.title_model_id || '',
+            valueLabel: profileForm.title_model_id ? undefined : t('common.disabled'),
+            placeholder: t('settings.titleModelPlaceholder'),
+            searchPlaceholder: t('bots.settings.searchModel'),
+            emptyText: t('bots.settings.noModel'),
+            options: mobileTitleModelOptions.value,
+          },
+          {
+            id: 'password',
+            kind: 'sheetForm',
+            label: t('auth.password'),
+            actionLabel: t('settings.changePassword'),
+            sheet: {
+              id: 'changePassword',
+              title: t('settings.changePassword'),
+              submitLabel: t('common.save'),
+              cancelLabel: t('common.cancel'),
+              submitting: savingPassword.value,
+              errorMessage: passwordSheetError.value || undefined,
+              closeSignal: passwordCloseSignal.value,
+              fields: [
+                {
+                  id: 'currentPassword',
+                  label: t('settings.currentPassword'),
+                  kind: 'password',
+                  required: true,
+                },
+                {
+                  id: 'newPassword',
+                  label: t('settings.newPassword'),
+                  kind: 'password',
+                  required: true,
+                },
+                {
+                  id: 'confirmPassword',
+                  label: t('settings.confirmPassword'),
+                  kind: 'password',
+                  required: true,
+                  matchFieldId: 'newPassword',
+                  mismatchMessage: t('settings.passwordNotMatch'),
+                },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        id: 'connectedAccounts',
+        title: t('settings.connectedAccounts.title'),
+        footer: t('settings.connectedAccounts.subtitle'),
+        rows: connectedRows,
+      },
+      {
+        id: 'sessionSection',
+        title: t('settings.sessionSection'),
+        rows: sessionRows,
+      },
+    ]
+
+    return {
+      id: 'profile',
+      title: t('sidebar.profile'),
+      loading: false,
+      sections,
+    }
+  },
+  (event) => {
+    if (event.rowId === 'identity' && event.kind === 'inlineEdit') {
+      if (event.actionId === 'editDisplayName' && typeof event.stringValue === 'string') {
+        profileForm.display_name = event.stringValue.trim()
+        void autoSaveProfile()
+      }
+      else if (event.actionId === 'editAvatarUrl' && typeof event.stringValue === 'string') {
+        profileForm.avatar_url = event.stringValue.trim()
+        void autoSaveProfile()
+      }
+      return
+    }
+
+    if (event.rowId === 'timezone' && typeof event.stringValue === 'string') {
+      onTimezoneChange(event.stringValue)
+      return
+    }
+
+    if (event.rowId === 'titleModel' && typeof event.stringValue === 'string') {
+      onTitleModelChange(event.stringValue)
+      return
+    }
+
+    if (event.rowId === 'password' && event.kind === 'submitSheet' && event.fields) {
+      const currentPassword = event.fields.currentPassword ?? ''
+      const newPassword = event.fields.newPassword ?? ''
+      const confirmPassword = event.fields.confirmPassword ?? ''
+      if (newPassword !== confirmPassword) {
+        passwordSheetError.value = t('settings.passwordNotMatch')
+        toast.error(t('settings.passwordNotMatch'))
+        return
+      }
+      void onSubmitPassword({ currentPassword, newPassword })
+      return
+    }
+
+    if (event.rowId === 'connectedAccounts.goToBots') {
+      connectedAccounts.goToBots()
+      return
+    }
+
+    if (event.rowId === 'connectedAccounts.issue') {
+      void connectedAccounts.onIssue()
+      return
+    }
+
+    if (event.rowId === 'connectedAccounts.code') {
+      connectedAccounts.markCodeCopied()
+      return
+    }
+
+    if (event.rowId.startsWith('connectedAccount:')) {
+      const targetId = event.rowId.slice('connectedAccount:'.length)
+      const matched = connectedAccounts.bindings.value.find(
+        b => (b.channel_identity_id || b.id) === targetId,
+      )
+      if (matched) {
+        void connectedAccounts.onDisconnect(matched)
+      }
+      return
+    }
+
+    if (event.rowId === 'userId' && event.kind === 'copy') {
+      copiedId.value = true
+      setTimeout(() => { copiedId.value = false }, 2000)
+      return
+    }
+
+    if (event.rowId === 'logout' && event.kind === 'destructive') {
+      onLogout()
+    }
+  },
+)
 </script>

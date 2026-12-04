@@ -45,7 +45,9 @@ export function hasOpenOverlay(): boolean {
 
 function closeTopOverlay(): boolean {
   if (!hasOpenOverlay()) return false
-  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  // Cancelable, as a real Escape keydown is: an overlay with inner steps (a
+  // menu showing a submenu in place) cancels it to step back instead of closing.
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
   return true
 }
 

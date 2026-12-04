@@ -25,6 +25,7 @@ import piniaPluginPersistedstate from 'pinia-plugin-persistedstate'
 import { createQueryCachePersistencePlugin, whenQueryCacheRestored } from './lib/query-cache-persistence'
 import 'katex/dist/katex.min.css'
 import { installNativeShell } from './shells/mobile/native-bridge'
+import { installIosNativeChrome } from './shells/mobile/ios-native-chrome'
 
 setupApiClient({
   onUnauthorized: () => router.replace({ name: 'Login' }),
@@ -89,6 +90,7 @@ void whenQueryCacheRestored().then(() => app.mount('#app'))
 // Inside the native mobile shell (apps/mobile): keep the system bars in step
 // with the page theme. A no-op in a browser.
 installNativeShell(router)
+installIosNativeChrome(pinia, router)
 
 // Installed-app support (public/sw.js): keeps the app shell openable offline.
 // Production builds only, so the dev server's unbundled modules are never

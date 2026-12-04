@@ -1,13 +1,395 @@
 <template>
   <PageShell :title="t('settings.appearance.title')">
-    <div class="space-y-8">
+    <!-- Mobile settings layout: restrained 16px hairline cards, inset dividers,
+         mutually-exclusive anchored Select menus (auto-dismissed on scroll),
+         and interactive Switch rows with press-stretch + Android/iOS haptics. -->
+    <div
+      v-if="isMobile"
+      class="space-y-5"
+    >
+      <!-- Group 1: Theme + Color Scheme + Language -->
+      <section>
+        <h2 class="px-4 pb-1.5 text-label font-medium text-muted-foreground">
+          {{ t('settings.appearance.interface') }}
+        </h2>
+        <div data-cg-card>
+          <div data-cg-row>
+            <Select
+              :open="openSelectId === 'theme'"
+              :model-value="theme"
+              @update:open="(v) => setOpenSelect('theme', v)"
+              @update:model-value="(value) => value && pickMobileTheme(value as ThemePreference)"
+            >
+              <SelectTrigger
+                data-cg-select-trigger
+                class="w-full justify-between px-4 py-2.5 text-left"
+              >
+                <span class="min-w-0 truncate text-control font-medium text-foreground">
+                  {{ t('settings.theme') }}
+                </span>
+                <span class="ml-auto shrink-0 text-control font-normal text-muted-foreground">
+                  {{ currentThemeLabel }}
+                </span>
+                <span
+                  data-cg-select-chevron
+                  data-press-surface
+                  aria-hidden="true"
+                >
+                  <ChevronDown />
+                </span>
+              </SelectTrigger>
+              <SelectContent
+                data-cg-select-content
+                align="end"
+                :side-offset="6"
+                :align-offset="0"
+                class="min-w-44"
+              >
+                <SelectItem
+                  v-for="item in mobileThemeOptions"
+                  :key="item.value"
+                  :value="item.value"
+                  data-press-none
+                >
+                  {{ item.label }}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div data-cg-row>
+            <Select
+              :open="openSelectId === 'colorScheme'"
+              :model-value="colorScheme"
+              @update:open="(v) => setOpenSelect('colorScheme', v)"
+              @update:model-value="(value) => value && pickMobileColorScheme(value as ColorSchemeId)"
+            >
+              <SelectTrigger
+                data-cg-select-trigger
+                class="w-full justify-between px-4 py-2.5 text-left"
+              >
+                <span class="min-w-0 truncate text-control font-medium text-foreground">
+                  {{ t('settings.appearance.colorScheme') }}
+                </span>
+                <span class="ml-auto flex min-w-0 shrink-0 items-center gap-2 text-control font-normal text-muted-foreground">
+                  <span
+                    class="flex size-5 shrink-0 items-center justify-center rounded-sm border-1 border-border text-caption font-semibold"
+                    :style="{ backgroundColor: previewSwatches(currentColorScheme)[0] }"
+                  >
+                    <span :style="{ color: previewSwatches(currentColorScheme)[4] }">Aa</span>
+                  </span>
+                  <span class="max-w-28 truncate">{{ t(currentColorScheme.labelKey) }}</span>
+                </span>
+                <span
+                  data-cg-select-chevron
+                  data-press-surface
+                  aria-hidden="true"
+                >
+                  <ChevronDown />
+                </span>
+              </SelectTrigger>
+              <SelectContent
+                data-cg-select-content
+                align="end"
+                :side-offset="6"
+                :align-offset="0"
+                class="min-w-52"
+              >
+                <SelectItem
+                  v-for="scheme in colorSchemes"
+                  :key="scheme.id"
+                  :value="scheme.id"
+                  data-press-none
+                >
+                  <span class="flex min-w-0 items-center gap-2.5">
+                    <span
+                      class="flex size-5 shrink-0 items-center justify-center rounded-sm border-1 border-border text-caption font-semibold"
+                      :style="{ backgroundColor: previewSwatches(scheme)[0] }"
+                    >
+                      <span :style="{ color: previewSwatches(scheme)[4] }">Aa</span>
+                    </span>
+                    <span class="truncate">{{ t(scheme.labelKey) }}</span>
+                  </span>
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div data-cg-row>
+            <Select
+              :open="openSelectId === 'language'"
+              :model-value="language"
+              @update:open="(v) => setOpenSelect('language', v)"
+              @update:model-value="(value) => value && pickMobileLanguage(value as Locale)"
+            >
+              <SelectTrigger
+                data-cg-select-trigger
+                class="w-full justify-between px-4 py-2.5 text-left"
+              >
+                <span class="min-w-0 truncate text-control font-medium text-foreground">
+                  {{ t('settings.language') }}
+                </span>
+                <span class="ml-auto shrink-0 text-control font-normal text-muted-foreground">
+                  {{ currentLanguageLabel }}
+                </span>
+                <span
+                  data-cg-select-chevron
+                  data-press-surface
+                  aria-hidden="true"
+                >
+                  <ChevronDown />
+                </span>
+              </SelectTrigger>
+              <SelectContent
+                data-cg-select-content
+                align="end"
+                :side-offset="6"
+                :align-offset="0"
+                class="min-w-44"
+              >
+                <SelectItem
+                  v-for="option in LOCALE_OPTIONS"
+                  :key="option.value"
+                  :value="option.value"
+                  data-press-none
+                >
+                  {{ option.label }}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+      </section>
+
+      <!-- Group 2: Toggles (interactive Switches you can test directly) -->
+      <section>
+        <div data-cg-card>
+          <!-- Real interactive switch 1: Show examples in sidebar -->
+          <div
+            data-cg-row
+            data-mobile-pressable
+            class="flex cursor-pointer items-center justify-between gap-4 px-4 py-3"
+            @click="toggleMobileExamplesEntry"
+          >
+            <div class="min-w-0 flex-1">
+              <div class="text-control font-medium text-foreground">
+                {{ t('settings.appearance.showExamplesEntry') }}
+              </div>
+              <p class="mt-0.5 text-body text-muted-foreground">
+                {{ t('settings.appearance.showExamplesEntryDescription') }}
+              </p>
+            </div>
+            <button
+              v-press-state
+              type="button"
+              role="switch"
+              data-cg-switch
+              :data-state="!sidebarEntryHidden ? 'checked' : 'unchecked'"
+              :aria-checked="!sidebarEntryHidden"
+              :aria-label="t('settings.appearance.showExamplesEntry')"
+              @click.stop="toggleMobileExamplesEntry"
+            >
+              <span data-cg-switch-thumb />
+            </button>
+          </div>
+
+          <!-- Interactive mock switch 2: Haptic feedback test switch -->
+          <div
+            data-cg-row
+            data-mobile-pressable
+            class="flex cursor-pointer items-center justify-between gap-4 px-4 py-3"
+            @click="toggleMockHapticSwitch"
+          >
+            <div class="min-w-0 flex-1">
+              <div class="text-control font-medium text-foreground">
+                Touch Haptics (Mock Switch)
+              </div>
+              <p class="mt-0.5 text-body text-muted-foreground">
+                Tap or press-and-hold to test mobile switch stretch &amp; toggle feel.
+              </p>
+            </div>
+            <button
+              v-press-state
+              type="button"
+              role="switch"
+              data-cg-switch
+              :data-state="mockSwitchEnabled ? 'checked' : 'unchecked'"
+              :aria-checked="mockSwitchEnabled"
+              aria-label="Touch Haptics (Mock Switch)"
+              @click.stop="toggleMockHapticSwitch"
+            >
+              <span data-cg-switch-thumb />
+            </button>
+          </div>
+
+          <!-- Notifications row (only interactive when supported) -->
+          <div
+            v-if="notifications.supported"
+            data-cg-row
+            :data-mobile-pressable="!notifications.pending || undefined"
+            class="flex items-center justify-between gap-4 px-4 py-3"
+            :class="!notifications.pending ? 'cursor-pointer' : 'opacity-60'"
+            @click="toggleMobileNotifications"
+          >
+            <span class="min-w-0 truncate text-control font-medium text-foreground">
+              {{ notificationTitle }}
+            </span>
+            <button
+              v-press-state
+              type="button"
+              role="switch"
+              data-cg-switch
+              :data-state="notifications.active ? 'checked' : 'unchecked'"
+              :aria-checked="notifications.active"
+              :aria-label="notificationTitle"
+              :disabled="notifications.pending"
+              @click.stop="toggleMobileNotifications"
+            >
+              <span data-cg-switch-thumb />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Group 3: Typography -->
+      <section>
+        <h2 class="px-4 pb-1.5 text-label font-medium text-muted-foreground">
+          {{ t('settings.appearance.typography') }}
+        </h2>
+        <div data-cg-card>
+          <div
+            data-cg-row
+            class="px-4 py-3.5"
+          >
+            <div class="mb-1.5 flex items-center justify-between gap-3">
+              <label
+                for="mobile-ui-font-size"
+                class="text-control font-medium text-foreground"
+              >
+                {{ t('settings.appearance.uiFontSize') }}
+              </label>
+              <span class="text-control font-normal tabular-nums text-muted-foreground">
+                {{ uiFontSizePx }}px
+              </span>
+            </div>
+            <input
+              id="mobile-ui-font-size"
+              type="range"
+              min="12"
+              max="20"
+              step="1"
+              data-cg-slider
+              :value="uiFontSizePx"
+              :style="{ '--slider-pct': `${uiFontSizePct}%` }"
+              @input="onMobileUiFontSlider"
+            >
+          </div>
+
+          <div
+            data-cg-row
+            class="px-4 py-3.5"
+          >
+            <div class="mb-1.5 flex items-center justify-between gap-3">
+              <label
+                for="mobile-code-font-size"
+                class="text-control font-medium text-foreground"
+              >
+                {{ t('settings.appearance.codeFontSize') }}
+              </label>
+              <span class="text-control font-normal tabular-nums text-muted-foreground">
+                {{ codeFontSizePx }}px
+              </span>
+            </div>
+            <input
+              id="mobile-code-font-size"
+              type="range"
+              min="11"
+              max="20"
+              step="1"
+              data-cg-slider
+              :value="codeFontSizePx"
+              :style="{ '--slider-pct': `${codeFontSizePct}%` }"
+              @input="onMobileCodeFontSlider"
+            >
+          </div>
+
+          <button
+            type="button"
+            data-cg-row
+            data-mobile-pressable
+            class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
+            @click="uiFontSheetOpen = true"
+          >
+            <span class="min-w-0 shrink-0 text-control font-medium text-foreground">
+              {{ t('settings.appearance.uiFontFamily') }}
+            </span>
+            <span class="flex min-w-0 items-center gap-1.5 text-control font-normal text-muted-foreground">
+              <span
+                class="truncate"
+                :class="uiFontFamily ? 'font-mono text-label text-foreground' : ''"
+              >
+                {{ uiFontFamily || t('settings.appearance.mermaidThemeAuto') }}
+              </span>
+              <ChevronRight class="size-4 shrink-0 text-muted-foreground" />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            data-cg-row
+            data-mobile-pressable
+            class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
+            @click="codeFontSheetOpen = true"
+          >
+            <span class="min-w-0 shrink-0 text-control font-medium text-foreground">
+              {{ t('settings.appearance.codeFontFamily') }}
+            </span>
+            <span class="flex min-w-0 items-center gap-1.5 text-control font-normal text-muted-foreground">
+              <span
+                class="truncate"
+                :class="codeFontFamily ? 'font-mono text-label text-foreground' : ''"
+              >
+                {{ codeFontFamily || t('settings.appearance.mermaidThemeAuto') }}
+              </span>
+              <ChevronRight class="size-4 shrink-0 text-muted-foreground" />
+            </span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Group 4: Advanced -->
+      <section>
+        <div data-cg-card>
+          <button
+            type="button"
+            data-cg-row
+            data-mobile-pressable
+            class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
+            @click="advancedOpen = true"
+          >
+            <span class="flex min-w-0 items-center gap-2.5">
+              <SlidersHorizontal class="size-4 shrink-0 text-foreground" />
+              <span class="truncate text-control font-medium text-foreground">
+                {{ t('settings.appearance.advanced') }}
+              </span>
+            </span>
+            <ChevronRight class="size-4 shrink-0 text-muted-foreground" />
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <div
+      v-else
+      class="space-y-8"
+    >
       <SettingsSection :title="t('settings.appearance.interface')">
         <SettingsRow :label="t('settings.language')">
           <Select
             :model-value="language"
             @update:model-value="(value) => value && setLanguage(value as Locale)"
           >
-            <SelectTrigger>
+            <SelectTrigger class="min-w-32 sm:min-w-36">
               <SelectValue :placeholder="t('settings.languagePlaceholder')" />
             </SelectTrigger>
             <SelectContent
@@ -47,7 +429,7 @@
             @update:model-value="(value) => value && setColorScheme(value as ColorSchemeId)"
           >
             <SelectTrigger
-              class="min-w-36"
+              class="min-w-32 max-w-44 sm:min-w-36 sm:max-w-none"
             >
               <span class="flex min-w-0 items-center gap-1.5">
                 <span
@@ -137,12 +519,13 @@
 
         <SettingsRow
           :label="t('settings.appearance.uiFontFamily')"
+          stack="sm"
         >
           <Input
             id="ui-font-family"
             :model-value="uiFontFamilyDraft"
             :placeholder="defaultUiFontFamily"
-            class="w-48 font-mono"
+            class="w-full font-mono sm:w-48"
             @update:model-value="(value) => updateUiFontFamilyDraft(value)"
             @change="commitUiFontFamilyDraft"
             @blur="commitUiFontFamilyDraft"
@@ -152,12 +535,13 @@
 
         <SettingsRow
           :label="t('settings.appearance.codeFontFamily')"
+          stack="sm"
         >
           <Input
             id="code-font-family"
             :model-value="codeFontFamilyDraft"
             :placeholder="defaultCodeFontFamily"
-            class="w-48 font-mono"
+            class="w-full font-mono sm:w-48"
             @update:model-value="(value) => updateCodeFontFamilyDraft(value)"
             @change="commitCodeFontFamilyDraft"
             @blur="commitCodeFontFamilyDraft"
@@ -305,7 +689,7 @@
                at the dialog's sm:max-w-2xl width — mermaid scales the SVG to
                container width, so if the dialog width or the preview content
                changes, re-measure. -->
-          <div class="appearance-mermaid-preview pointer-events-none min-h-[25.5rem]">
+          <div class="appearance-mermaid-preview pointer-events-none min-h-[14rem] sm:min-h-[25.5rem]">
             <MarkdownRender
               :content="MERMAID_PREVIEW_CONTENT"
               :is-dark="isDark"
@@ -319,6 +703,32 @@
       </DialogBody>
     </DialogPanel>
   </Dialog>
+
+  <MobileTextEditSheet
+    v-if="isMobile"
+    v-model:open="uiFontSheetOpen"
+    :title="t('settings.appearance.uiFontFamily')"
+    :model-value="uiFontFamily"
+    :placeholder="defaultUiFontFamily"
+    monospace
+    :cancel-label="t('common.cancel')"
+    :save-label="t('common.save')"
+    :reset-label="t('settings.keyboard.row.reset')"
+    @save="(value) => setUiFontFamily(value)"
+  />
+
+  <MobileTextEditSheet
+    v-if="isMobile"
+    v-model:open="codeFontSheetOpen"
+    :title="t('settings.appearance.codeFontFamily')"
+    :model-value="codeFontFamily"
+    :placeholder="defaultCodeFontFamily"
+    monospace
+    :cancel-label="t('common.cancel')"
+    :save-label="t('common.save')"
+    :reset-label="t('settings.keyboard.row.reset')"
+    @save="(value) => setCodeFontFamily(value)"
+  />
 
   <!-- Mermaid warm-up: renders the same diagram once, offscreen, as soon as
        this page mounts — so mermaid's heavy dynamic import + first-render
@@ -364,21 +774,29 @@ import {
   SelectValue,
   Switch,
 } from '@felinic/ui'
-import { Monitor, Moon, SlidersHorizontal, Sun } from 'lucide-vue-next'
+import { ChevronDown, ChevronRight, Monitor, Moon, SlidersHorizontal, Sun } from 'lucide-vue-next'
 import { storeToRefs } from 'pinia'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useNotificationSettings } from '@/store/notification-settings'
 import MarkdownRender, { enableMermaid, setCustomComponents } from 'markstream-vue'
 import { PageShell, SettingsRow, SettingsSection } from '@felinic/ui'
 import { useChatExamplesUi } from '@/components/chat-examples/use-chat-examples-ui'
+import MobileTextEditSheet from '@/components/mobile-option-sheet/text-edit-sheet.vue'
+import { useIsMobile } from '@/composables/useIsMobile'
 import { useShikiHighlighter } from '@/composables/useShikiHighlighter'
+import { triggerIosHaptic } from '@/shells/mobile/ios-chat-extensions'
 import { LOCALE_OPTIONS, type Locale } from '@/i18n'
 import type { BundledTheme } from 'shiki'
 import SearchableSelectPopover from '@/components/searchable-select-popover/index.vue'
 import type { SearchableSelectOption } from '@/components/searchable-select-popover/index.vue'
 import ThemedMermaidBlock from '@/components/themed-mermaid-block/index.vue'
-import { colorSchemes, type ColorSchemeId, type ColorSchemeOption } from '@/constants/color-schemes'
+import { colorSchemes, isColorSchemeId, type ColorSchemeId, type ColorSchemeOption } from '@/constants/color-schemes'
+import {
+  hasMobileSchemaHost,
+  resolveCssColorToHex,
+  useMobilePageSchema,
+} from '@/shells/mobile/schema-page'
 import { MERMAID_THEMES, type MermaidTheme, useSettingsStore, type ThemePreference } from '@/store/settings'
 import { isMermaidTheme } from '@/store/settings/mermaid'
 import { listBundledShikiThemes } from '@/store/settings/shiki-theme'
@@ -410,6 +828,43 @@ const MERMAID_PREVIEW_PROPS = {
 } as const
 
 const { t } = useI18n()
+const isMobile = useIsMobile()
+
+// Marks a control as pressed for exactly as long as a finger is on it. CSS
+// :active cannot be used for touch: measured on device, Chrome applies it only
+// after a tap has ended and holds it for ~150ms, so a press effect keyed on it
+// played after the tap instead of during the press.
+const vPressState = {
+  mounted(el: HTMLElement) {
+    const press = () => el.setAttribute('data-pressed', '')
+    const release = () => el.removeAttribute('data-pressed')
+    el.addEventListener('pointerdown', press)
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave'] as const) el.addEventListener(type, release)
+  },
+}
+const uiFontSheetOpen = ref(false)
+const codeFontSheetOpen = ref(false)
+type MobileSelectKey = 'theme' | 'colorScheme' | 'language'
+const openSelectId = ref<MobileSelectKey | null>(null)
+const mockSwitchEnabled = ref(true)
+
+function fireMobileFeedback(style: 'light' | 'selection' = 'selection') {
+  if (!mockSwitchEnabled.value) return
+  triggerIosHaptic(style)
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    navigator.vibrate(style === 'light' ? 10 : 6)
+  }
+}
+
+function setOpenSelect(key: MobileSelectKey, open: boolean) {
+  if (open) {
+    openSelectId.value = key
+  }
+  else if (openSelectId.value === key) {
+    openSelectId.value = null
+  }
+}
+
 const notifications = useNotificationSettings()
 const notificationTitle = computed(() =>
   notifications.desktop ? t('notifications.settingsTitle') : t('notifications.browserSettingsTitle'),
@@ -432,7 +887,7 @@ const advancedOpen = ref(false)
 // Offscreen mermaid warm-up (see the template comment). Alive until the first
 // dialog open, then dropped for good — the warm render's only job is to pull
 // in the mermaid module and pay its init cost ahead of time.
-const mermaidWarmup = ref(true)
+const mermaidWarmup = ref(!hasMobileSchemaHost())
 watch(advancedOpen, (open) => {
   if (open) mermaidWarmup.value = false
 })
@@ -485,6 +940,82 @@ const themeIcons: Record<ThemePreference, Component> = {
   dark: Moon,
 }
 
+const currentLanguageLabel = computed(() =>
+  LOCALE_OPTIONS.find(opt => opt.value === language.value)?.label ?? language.value,
+)
+
+const mobileThemeOptions = computed<Array<{ value: ThemePreference, label: string }>>(() => [
+  { value: 'system', label: t('settings.themeSystem') },
+  { value: 'light', label: t('settings.themeLight') },
+  { value: 'dark', label: t('settings.themeDark') },
+])
+
+const currentThemeLabel = computed(() =>
+  mobileThemeOptions.value.find(item => item.value === theme.value)?.label ?? theme.value,
+)
+
+const uiFontSizePct = computed(() =>
+  Math.min(100, Math.max(0, ((uiFontSizePx.value - 12) / (20 - 12)) * 100)),
+)
+
+const codeFontSizePct = computed(() =>
+  Math.min(100, Math.max(0, ((codeFontSizePx.value - 11) / (20 - 11)) * 100)),
+)
+
+function pickMobileLanguage(value: Locale) {
+  openSelectId.value = null
+  fireMobileFeedback('selection')
+  setLanguage(value)
+}
+
+function pickMobileColorScheme(value: ColorSchemeId) {
+  openSelectId.value = null
+  fireMobileFeedback('selection')
+  setColorScheme(value)
+}
+
+function pickMobileTheme(value: ThemePreference) {
+  openSelectId.value = null
+  fireMobileFeedback('selection')
+  setTheme(value)
+}
+
+function toggleMobileExamplesEntry() {
+  openSelectId.value = null
+  fireMobileFeedback('light')
+  sidebarEntryHidden.value = !sidebarEntryHidden.value
+}
+
+function toggleMockHapticSwitch() {
+  openSelectId.value = null
+  mockSwitchEnabled.value = !mockSwitchEnabled.value
+  triggerIosHaptic('light')
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    navigator.vibrate(10)
+  }
+}
+
+function toggleMobileNotifications() {
+  if (!notifications.supported || notifications.pending) return
+  openSelectId.value = null
+  fireMobileFeedback('light')
+  void notifications.setEnabled(!notifications.active)
+}
+
+function onMobileUiFontSlider(event: Event) {
+  const next = Number((event.target as HTMLInputElement).value)
+  if (!Number.isFinite(next) || next === uiFontSizePx.value) return
+  fireMobileFeedback('selection')
+  setUiFontSizePx(next)
+}
+
+function onMobileCodeFontSlider(event: Event) {
+  const next = Number((event.target as HTMLInputElement).value)
+  if (!Number.isFinite(next) || next === codeFontSizePx.value) return
+  fireMobileFeedback('selection')
+  setCodeFontSizePx(next)
+}
+
 const uiFontFamilyDraft = ref(uiFontFamily.value)
 const codeFontFamilyDraft = ref(codeFontFamily.value)
 // Each variant renders in its own highlighter against its picked theme, so
@@ -519,8 +1050,22 @@ function renderCodeFontPreview() {
   })
 }
 
+let scrollHost: HTMLElement | null = null
+function closeOpenSelectOnScroll() {
+  if (openSelectId.value !== null) {
+    openSelectId.value = null
+  }
+}
+
 onMounted(() => {
   renderCodeFontPreview()
+  scrollHost = document.querySelector<HTMLElement>('[data-settings-content-scroll]')
+  scrollHost?.addEventListener('scroll', closeOpenSelectOnScroll, { passive: true })
+})
+
+onBeforeUnmount(() => {
+  scrollHost?.removeEventListener('scroll', closeOpenSelectOnScroll)
+  scrollHost = null
 })
 
 watch(uiFontFamily, (value) => { uiFontFamilyDraft.value = value })
@@ -539,6 +1084,266 @@ function commitCodeFontFamilyDraft() {
   setCodeFontFamily(codeFontFamilyDraft.value)
   codeFontFamilyDraft.value = codeFontFamily.value
 }
+
+useMobilePageSchema(
+  'appearance',
+  () => {
+    void isDark.value
+    const schemeOptions = colorSchemes.map((scheme) => {
+      const swatches = previewSwatches(scheme)
+      return {
+        value: scheme.id,
+        label: t(scheme.labelKey),
+        subtitle: t(scheme.descriptionKey),
+        swatchBg: resolveCssColorToHex(swatches[0] ?? '', isDark.value ? '#1f1f1f' : '#faf9f7'),
+        swatchFg: resolveCssColorToHex(swatches[4] ?? '', '#7c3aed'),
+      }
+    })
+
+    return {
+      id: 'appearance',
+      title: t('settings.appearance.title'),
+      sections: [
+        {
+          id: 'interface',
+          title: t('settings.appearance.interface'),
+          footer: t('settings.appearance.interfaceDescription'),
+          rows: [
+            {
+              id: 'language',
+              kind: 'select',
+              label: t('settings.language'),
+              value: language.value,
+              options: LOCALE_OPTIONS.map(opt => ({
+                value: opt.value,
+                label: opt.label,
+              })),
+            },
+            {
+              id: 'theme',
+              kind: 'segmented',
+              label: t('settings.theme'),
+              value: theme.value,
+              options: [
+                { value: 'system', label: t('settings.themeSystem') },
+                { value: 'light', label: t('settings.themeLight') },
+                { value: 'dark', label: t('settings.themeDark') },
+              ],
+            },
+            {
+              id: 'colorScheme',
+              kind: 'select',
+              label: t('settings.appearance.colorScheme'),
+              value: colorScheme.value,
+              options: schemeOptions,
+            },
+            {
+              id: 'notifications',
+              kind: 'toggle',
+              label: notificationTitle.value,
+              description: notificationDescription.value,
+              value: notifications.active,
+              disabled: !notifications.supported || notifications.pending,
+            },
+          ],
+        },
+        {
+          id: 'typography',
+          title: t('settings.appearance.typography'),
+          rows: [
+            {
+              id: 'uiFontSize',
+              kind: 'stepper',
+              label: t('settings.appearance.uiFontSize'),
+              value: uiFontSizePx.value,
+              min: 12,
+              max: 20,
+              step: 1,
+              unit: 'px',
+            },
+            {
+              id: 'codeFontSize',
+              kind: 'stepper',
+              label: t('settings.appearance.codeFontSize'),
+              value: codeFontSizePx.value,
+              min: 11,
+              max: 20,
+              step: 1,
+              unit: 'px',
+            },
+            {
+              id: 'uiFontFamily',
+              kind: 'text',
+              label: t('settings.appearance.uiFontFamily'),
+              value: uiFontFamily.value,
+              placeholder: defaultUiFontFamily.value,
+              monospace: true,
+              cancelLabel: t('common.cancel'),
+              confirmLabel: t('common.save'),
+              resetLabel: t('settings.keyboard.row.reset'),
+            },
+            {
+              id: 'codeFontFamily',
+              kind: 'text',
+              label: t('settings.appearance.codeFontFamily'),
+              value: codeFontFamily.value,
+              placeholder: defaultCodeFontFamily.value,
+              monospace: true,
+              cancelLabel: t('common.cancel'),
+              confirmLabel: t('common.save'),
+              resetLabel: t('settings.keyboard.row.reset'),
+            },
+          ],
+        },
+        {
+          id: 'advancedSection',
+          rows: [
+            {
+              id: 'advanced',
+              kind: 'subpage',
+              label: t('settings.appearance.advanced'),
+              icon: 'sliders',
+              page: {
+                id: 'appearance.advanced',
+                title: t('settings.appearance.advanced'),
+                sections: [
+                  {
+                    id: 'examples',
+                    rows: [
+                      {
+                        id: 'showExamplesEntry',
+                        kind: 'toggle',
+                        label: t('settings.appearance.showExamplesEntry'),
+                        description: t('settings.appearance.showExamplesEntryDescription'),
+                        value: !sidebarEntryHidden.value,
+                      },
+                    ],
+                  },
+                  {
+                    id: 'codeHighlight',
+                    title: t('settings.appearance.codeHighlight'),
+                    rows: [
+                      {
+                        id: 'shikiThemeLight',
+                        kind: 'select',
+                        label: t('settings.appearance.shikiThemeLight'),
+                        description: t('settings.appearance.shikiThemeLightDescription'),
+                        value: shikiThemeLight.value,
+                        searchPlaceholder: t('settings.appearance.shikiThemeSearch'),
+                        emptyText: t('settings.appearance.shikiThemeEmpty'),
+                        options: lightShikiThemeOptions.value.map(opt => ({
+                          value: opt.value,
+                          label: opt.label,
+                          keywords: opt.keywords,
+                        })),
+                      },
+                      {
+                        id: 'shikiThemeDark',
+                        kind: 'select',
+                        label: t('settings.appearance.shikiThemeDark'),
+                        description: t('settings.appearance.shikiThemeDarkDescription'),
+                        value: shikiThemeDark.value,
+                        searchPlaceholder: t('settings.appearance.shikiThemeSearch'),
+                        emptyText: t('settings.appearance.shikiThemeEmpty'),
+                        options: darkShikiThemeOptions.value.map(opt => ({
+                          value: opt.value,
+                          label: opt.label,
+                          keywords: opt.keywords,
+                        })),
+                      },
+                    ],
+                  },
+                  {
+                    id: 'diagrams',
+                    title: t('settings.appearance.diagrams'),
+                    rows: [
+                      {
+                        id: 'mermaidTheme',
+                        kind: 'select',
+                        label: t('settings.appearance.mermaidTheme'),
+                        value: mermaidTheme.value,
+                        options: MERMAID_THEMES.map(val => ({
+                          value: val,
+                          label: mermaidThemeLabels.value[val],
+                        })),
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    }
+  },
+  (event) => {
+    switch (event.rowId) {
+      case 'language':
+        if (event.stringValue === 'en' || event.stringValue === 'zh' || event.stringValue === 'ja') {
+          setLanguage(event.stringValue as Locale)
+        }
+        break
+      case 'theme':
+        if (event.stringValue === 'system' || event.stringValue === 'light' || event.stringValue === 'dark') {
+          setTheme(event.stringValue as ThemePreference)
+        }
+        break
+      case 'colorScheme':
+        if (event.stringValue && isColorSchemeId(event.stringValue)) {
+          setColorScheme(event.stringValue)
+        }
+        break
+      case 'notifications':
+        if (typeof event.booleanValue === 'boolean') {
+          void notifications.setEnabled(event.booleanValue)
+        }
+        break
+      case 'uiFontSize':
+        if (typeof event.numberValue === 'number') {
+          setUiFontSizePx(event.numberValue)
+        }
+        break
+      case 'codeFontSize':
+        if (typeof event.numberValue === 'number') {
+          setCodeFontSizePx(event.numberValue)
+        }
+        break
+      case 'uiFontFamily':
+        if (typeof event.stringValue === 'string') {
+          setUiFontFamily(event.stringValue)
+          uiFontFamilyDraft.value = uiFontFamily.value
+        }
+        break
+      case 'codeFontFamily':
+        if (typeof event.stringValue === 'string') {
+          setCodeFontFamily(event.stringValue)
+          codeFontFamilyDraft.value = codeFontFamily.value
+        }
+        break
+      case 'showExamplesEntry':
+        if (typeof event.booleanValue === 'boolean') {
+          sidebarEntryHidden.value = !event.booleanValue
+        }
+        break
+      case 'shikiThemeLight':
+        if (event.stringValue) {
+          setShikiTheme('light', event.stringValue as BundledTheme)
+        }
+        break
+      case 'shikiThemeDark':
+        if (event.stringValue) {
+          setShikiTheme('dark', event.stringValue as BundledTheme)
+        }
+        break
+      case 'mermaidTheme':
+        if (event.stringValue && isMermaidTheme(event.stringValue)) {
+          setMermaidTheme(event.stringValue)
+        }
+        break
+    }
+  },
+)
 </script>
 
 <style scoped>

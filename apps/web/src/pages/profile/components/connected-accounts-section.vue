@@ -163,12 +163,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onActivated, onBeforeUnmount } from 'vue'
-import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { useQuery, useQueryCache } from '@pinia/colada'
 import { Plus, Trash2, Copy, Check, RefreshCw, ArrowRight } from 'lucide-vue-next'
-import { AutoHeight, ConfirmPopover, SettingsRow, SettingsSection, toast, useClipboard } from '@felinic/ui'
+import { AutoHeight, ConfirmPopover, SettingsRow, SettingsSection } from '@felinic/ui'
 import {
   Button,
   Spinner,
@@ -178,211 +175,25 @@ import {
   Input,
 } from '@felinic/ui'
 import ChannelIcon from '@/components/channel-icon/index.vue'
-import { resolveApiErrorMessage } from '@/utils/api-error'
 import { channelTypeDisplayName } from '@/utils/channel-type-label'
-import {
-  getBots,
-  getChannels,
-  getBotsByIdChannelByPlatform,
-  getUsersMeChannelIdentities,
-  postUsersMeChannelLinks,
-  deleteUsersMeChannelIdentitiesByChannelIdentityId,
-} from '@memohai/sdk'
-import type { ChannelaccessBinding } from '@memohai/sdk'
+import { useConnectedAccounts } from '../use-connected-accounts'
 
 const { t } = useI18n()
-const router = useRouter()
-const queryCache = useQueryCache()
-
-const issuing = ref(false)
-const activeCode = ref('')
-const expiresAtMs = ref(0)
-const nowMs = ref(Date.now())
-const copied = ref(false)
-const busyIds = ref<Set<string>>(new Set())
-
-// Account count captured when a code is issued. Once a new binding appears past
-// this baseline, the code has been consumed — so the code block is cleared.
-const bindingsCountAtIssue = ref(0)
-
-function clearActiveCode() {
-  activeCode.value = ''
-  expiresAtMs.value = 0
-  copied.value = false
-  stopTicker()
-}
-
-let ticker: ReturnType<typeof setInterval> | undefined
-let pollTick = 0
-
-function stopTicker() {
-  if (ticker) {
-    clearInterval(ticker)
-    ticker = undefined
-  }
-}
-
-onBeforeUnmount(stopTicker)
-
-const expired = computed(() => !!activeCode.value && expiresAtMs.value > 0 && nowMs.value >= expiresAtMs.value)
-const remainingLabel = computed(() => {
-  const ms = Math.max(0, expiresAtMs.value - nowMs.value)
-  const totalSec = Math.ceil(ms / 1000)
-  const m = Math.floor(totalSec / 60)
-  const s = totalSec % 60
-  return `${m}:${String(s).padStart(2, '0')}`
-})
-
-// isPending is true only until the first result lands; isLoading would also be true
-// during every background refetch and blank the section each poll tick.
-const { data: bindingsData, isPending: loadingBindings, refetch: refetchBindings } = useQuery({
-  key: () => ['my-channel-identities'],
-  query: async () => {
-    const { data } = await getUsersMeChannelIdentities({ throwOnError: true })
-    return data
-  },
-})
-
-const bindings = computed<ChannelaccessBinding[]>(() => bindingsData.value?.items ?? [])
-const { copyText } = useClipboard()
-
-// A live code is being polled in the background; when a new account shows up the
-// code has just been used, so retire it instead of leaving a stale countdown and
-// confirm the link — the user is usually looking at the IM app, not this page.
-watch(() => bindings.value.length, (count) => {
-  if (activeCode.value && count > bindingsCountAtIssue.value) {
-    clearActiveCode()
-    toast.success(t('settings.connectedAccounts.linked'))
-  }
-})
-
-// Whether the user has any bot connected to an IM channel that could receive /link.
-const { data: hasImBotData, isPending: checkingImBot, refetch: refetchHasImBot } = useQuery({
-  key: () => ['user-has-im-bot'],
-  query: async (): Promise<boolean> => {
-    const [botsRes, channelsRes] = await Promise.all([
-      getBots({ throwOnError: true }),
-      getChannels({ throwOnError: true }),
-    ])
-    const imPlatforms = (channelsRes.data ?? [])
-      .filter(m => !m.configless && m.type)
-      .map(m => m.type as string)
-    const botList = botsRes.data?.items ?? []
-    if (imPlatforms.length === 0 || botList.length === 0) return false
-    for (const bot of botList) {
-      const id = bot.id?.trim()
-      if (!id) continue
-      const hits = await Promise.all(imPlatforms.map(async (platform) => {
-        try {
-          const { data } = await getBotsByIdChannelByPlatform({ path: { id, platform }, throwOnError: true })
-          return !data?.disabled
-        }
-        catch {
-          return false
-        }
-      }))
-      if (hits.some(Boolean)) return true
-    }
-    return false
-  },
-})
-
-const hasLinkableImBot = computed(() => hasImBotData.value === true)
-
-// Settings pages stay alive under <KeepAlive>, so the IM-bot check and bindings
-// keep a stale value after the user connects a channel elsewhere and returns.
-// Re-fetch both whenever the page is re-activated to reflect the latest state.
-onActivated(() => {
-  void refetchHasImBot()
-  void refetchBindings()
-})
-
-function goToBots() {
-  void router.push({ name: 'bots' })
-}
-
-function bindingLabel(binding: ChannelaccessBinding): string {
-  return binding.channel_identity_display_name
-    || binding.channel_subject_id
-    || binding.channel_identity_id
-    || ''
-}
-
-function isRowBusy(binding: ChannelaccessBinding): boolean {
-  return !!binding.channel_identity_id && busyIds.value.has(binding.channel_identity_id)
-}
-
-function invalidate() {
-  return queryCache.invalidateQueries({ key: ['my-channel-identities'] })
-}
-
-function startTicker() {
-  stopTicker()
-  nowMs.value = Date.now()
-  pollTick = 0
-  ticker = setInterval(() => {
-    nowMs.value = Date.now()
-    // While the code is live, the user is likely completing /link in IM, so poll
-    // the bindings list (every ~3s) to surface the new account without a manual
-    // refresh. Stop ticking once the code expires.
-    if (expiresAtMs.value > 0 && nowMs.value >= expiresAtMs.value) {
-      stopTicker()
-      return
-    }
-    pollTick += 1
-    if (pollTick % 3 === 0) {
-      void refetchBindings()
-    }
-  }, 1000)
-}
-
-async function onIssue() {
-  if (issuing.value) return
-  issuing.value = true
-  try {
-    const { data } = await postUsersMeChannelLinks({ body: {}, throwOnError: true })
-    bindingsCountAtIssue.value = bindings.value.length
-    activeCode.value = data?.token ?? ''
-    expiresAtMs.value = data?.expires_at ? new Date(data.expires_at).getTime() : 0
-    copied.value = false
-    startTicker()
-  }
-  catch (error) {
-    toast.error(resolveApiErrorMessage(error, t('settings.connectedAccounts.issueFailed')))
-  }
-  finally {
-    issuing.value = false
-  }
-}
-
-async function copyCode() {
-  if (!activeCode.value || expired.value) return
-  const ok = await copyText(`/link ${activeCode.value}`)
-  if (!ok) {
-    toast.error(t('common.copyFailed'))
-    return
-  }
-  copied.value = true
-  setTimeout(() => (copied.value = false), 2000)
-}
-
-async function onDisconnect(binding: ChannelaccessBinding) {
-  const identityId = binding.channel_identity_id
-  if (!identityId) return
-  busyIds.value.add(identityId)
-  try {
-    await deleteUsersMeChannelIdentitiesByChannelIdentityId({
-      path: { channel_identity_id: identityId },
-      throwOnError: true,
-    })
-    await invalidate()
-    toast.success(t('settings.connectedAccounts.disconnected'))
-  }
-  catch (error) {
-    toast.error(resolveApiErrorMessage(error, t('settings.connectedAccounts.disconnectFailed')))
-  }
-  finally {
-    busyIds.value.delete(identityId)
-  }
-}
+const {
+  issuing,
+  activeCode,
+  expired,
+  remainingLabel,
+  copied,
+  loadingBindings,
+  bindings,
+  checkingImBot,
+  hasLinkableImBot,
+  goToBots,
+  bindingLabel,
+  isRowBusy,
+  onIssue,
+  copyCode,
+  onDisconnect,
+} = useConnectedAccounts()
 </script>

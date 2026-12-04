@@ -10,8 +10,9 @@
   <div
     ref="navPage"
     data-mobile-nav-page
+    :data-ios-subview-active="iosNativeChrome && iosHomeSubview !== 'home' ? '' : undefined"
     class="safe-area-frame absolute inset-0 bg-background text-foreground"
-    :inert="!mobileNavOpen || undefined"
+    :inert="(!mobileNavOpen && !(iosNativeChrome && iosHomeSubview !== 'home')) || undefined"
     :aria-label="t('chat.mobileNav.title')"
     role="navigation"
   >
@@ -27,6 +28,7 @@ import { useWorkspaceTabsStore } from '@/store/workspace-tabs'
 import { CompositorSpring, PAGE_SPRING, rubberBand, VelocityTracker } from '@/lib/compositor-spring'
 import MobileHome from './home.vue'
 import { hasOpenOverlay } from './native-bridge'
+import { hasIosNativeChrome, iosHomeSubview } from './ios-native-chrome'
 
 const props = defineProps<{
   /** The chat column that slides out to the right while the navigation is open. */
@@ -53,6 +55,7 @@ const NO_DRAG = 'textarea, input, select, [contenteditable="true"], [data-slot="
 const { t } = useI18n()
 const workspaceTabs = useWorkspaceTabsStore()
 const { mobileNavOpen } = storeToRefs(workspaceTabs)
+const iosNativeChrome = hasIosNativeChrome()
 
 const navPage = ref<HTMLElement | null>(null)
 let width = 0
@@ -71,6 +74,7 @@ function measure() {
 let releaseVelocity: number | null = null
 
 watch(mobileNavOpen, (open) => {
+  if (iosNativeChrome) return
   measure()
   if (open && document.activeElement instanceof HTMLElement) document.activeElement.blur()
   const velocity = releaseVelocity ?? (open ? BUTTON_VELOCITY : -BUTTON_VELOCITY)
@@ -79,6 +83,7 @@ watch(mobileNavOpen, (open) => {
 })
 
 watch(() => [mobileNavOpen.value, props.mainPage] as const, ([open, main]) => {
+  if (iosNativeChrome) return
   if (main) main.inert = open
 })
 
@@ -181,6 +186,7 @@ let resizeObserver: ResizeObserver | null = null
 let borrowedMain: HTMLElement | null = null
 
 onMounted(() => {
+  if (iosNativeChrome) return
   measure()
   spring.setImmediate(mobileNavOpen.value ? width : 0)
   // The pager borrows the host's element for its lifetime; it does not own it.

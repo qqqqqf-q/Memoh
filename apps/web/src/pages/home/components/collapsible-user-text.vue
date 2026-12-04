@@ -24,9 +24,44 @@ function measure() {
   overflowing.value = el.scrollHeight - el.clientHeight > 1
 }
 
+function ensureExpandedBubbleVisible() {
+  const el = textEl.value
+  if (!el || typeof document === 'undefined' || !('iosNativeChrome' in document.documentElement.dataset)) return
+  el.scrollTop = 0
+  const bubbleEl = el.closest<HTMLElement>('a[data-ios-bubble-menu]')
+  const viewport = el.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')
+  if (!bubbleEl || !viewport) return
+  const composerBox = document.querySelector<HTMLElement>('[data-composer-chrome] [data-slot="input-group"]')
+    ?? document.querySelector<HTMLElement>('[data-composer-chrome]')
+  const bubbleRect = bubbleEl.getBoundingClientRect()
+  const viewportRect = viewport.getBoundingClientRect()
+  const composerTop = composerBox ? composerBox.getBoundingClientRect().top : viewportRect.bottom
+  const navBottom = (Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ios-nav-bottom')) || 0) + 8
+  const targetBottom = composerTop - 16
+  if (bubbleRect.bottom > targetBottom) {
+    viewport.scrollTop += bubbleRect.bottom - targetBottom
+  }
+  else if (bubbleRect.top < navBottom) {
+    const pullDown = Math.min(navBottom - bubbleRect.top, Math.max(0, targetBottom - bubbleRect.bottom))
+    if (pullDown > 1) viewport.scrollTop -= pullDown
+  }
+}
+
 onMounted(() => nextTick(measure))
 watch(() => props.text, () => { expanded.value = false; nextTick(measure) })
-watch(expanded, (open) => { if (!open) nextTick(measure) })
+watch(expanded, (open) => {
+  if (!open) {
+    nextTick(measure)
+    return
+  }
+  void nextTick(() => {
+    ensureExpandedBubbleVisible()
+    requestAnimationFrame(() => {
+      ensureExpandedBubbleVisible()
+      window.setTimeout(ensureExpandedBubbleVisible, 60)
+    })
+  })
+})
 useResizeObserver(textEl, () => measure())
 </script>
 
@@ -43,6 +78,7 @@ useResizeObserver(textEl, () => measure())
       ref="textEl"
       class="chat-user-text whitespace-pre-wrap break-words"
       :class="expanded ? '' : 'line-clamp-[11]'"
+      :data-expanded="expanded ? '' : undefined"
     >{{ text }}</div>
     <!-- eslint-enable vue/multiline-html-element-content-newline -->
     <button
